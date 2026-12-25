@@ -616,6 +616,139 @@
     "tea",
     "portrait"
    ]
+  },
+  {
+   "id": "s_01_boy",
+   "name": "금발 빨간모자 우체부 (소년)",
+   "desc": "금발 빨간모자 우체부 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_02_boy",
+   "name": "주황머리 멜빵바지 수첩 (소년)",
+   "desc": "주황머리 멜빵치마 수첩 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_04_boy",
+   "name": "흑발 세일러복 (소년)",
+   "desc": "흑발 세일러복 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_05_boy",
+   "name": "보라 후드 영상편집 (소년)",
+   "desc": "보라 후드 영상편집 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_06_boy",
+   "name": "은보라 늑대컷 (소년)",
+   "desc": "은보라 늑대컷 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_07_boy",
+   "name": "하늘색 웨이브 키보드 (소년)",
+   "desc": "하늘색 웨이브 키보드 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_08_boy",
+   "name": "은발 헤드셋 엔지니어 (소년)",
+   "desc": "은발 헤드셋 엔지니어 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
   }
  ],
  "props": [

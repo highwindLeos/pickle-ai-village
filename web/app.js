@@ -182,6 +182,9 @@
   // ============================================================ 캐릭터 스킨 & 아트 로딩
   var SKIN_IDS_DEFAULT = ['pickle', 'naver_bird', 'naver_bird_boy', 'codex', 'codex_girl', 'gemini', 'gemini_girl', 'pickle_boy'];
   for (var _si = 1; _si <= 25; _si++) SKIN_IDS_DEFAULT.push('s_' + (_si < 10 ? '0' + _si : '' + _si));
+  // 1차 남자아이 페어 스킨 (s_01·s_02·s_04~s_08)
+  var SKIN_PAIR_IDS = [1, 2, 4, 5, 6, 7, 8];
+  for (var _pbi = 0; _pbi < SKIN_PAIR_IDS.length; _pbi++) SKIN_IDS_DEFAULT.push('s_0' + SKIN_PAIR_IDS[_pbi] + '_boy');
   var FRAMES_DEFAULT = ['idle', 'walkA', 'walkB', 'work', 'raise', 'sleep', 'cheer', 'oops', 'wave', 'phone', 'tea', 'portrait'];
 
   var art = {
@@ -214,7 +217,13 @@
     if (!skin) return false;
     if (skin === 'pickle' || skin === 'naver_bird' || skin === 'naver_bird_boy' || skin === 'codex' || skin === 'codex_girl' ||
         skin === 'gemini' || skin === 'gemini_girl' || skin === 'pickle_boy') return true;
-    return /^s_([0-9]{2})$/.test(skin) && parseInt(skin.slice(2), 10) >= 1 && parseInt(skin.slice(2), 10) <= 25;
+    var sm = /^s_([0-9]{2})(_boy)?$/.exec(skin);
+    if (!sm) return false;
+    var sn = parseInt(sm[1], 10);
+    if (sn < 1 || sn > 25) return false;
+    // 1차 남자아이 페어는 s_01·s_02·s_04~s_08 만 존재
+    if (sm[2]) return sn === 1 || sn === 2 || (sn >= 4 && sn <= 8);
+    return true;
   }
 
   function skinInfo(skin) {

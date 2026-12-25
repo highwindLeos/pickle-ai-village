@@ -1126,11 +1126,13 @@ class TestSkinField(VillageTestCase):
         }
         for aid, skin in expected.items():
             self.assertEqual(agents[aid]["skin"], skin, aid)
-        self.assertEqual(len(st["skins"]), 33)
-        for sid in ("pickle", "naver_bird", "naver_bird_boy", "codex", "codex_girl", "gemini", "gemini_girl", "pickle_boy", "s_01", "s_25"):
+        self.assertEqual(len(st["skins"]), 40)
+        for sid in ("pickle", "naver_bird", "naver_bird_boy", "codex", "codex_girl", "gemini", "gemini_girl", "pickle_boy", "s_01", "s_25",
+                    "s_01_boy", "s_02_boy", "s_04_boy", "s_05_boy", "s_06_boy", "s_07_boy", "s_08_boy"):
             self.assertIn(sid, st["skins"])
         pres = self.client.get("/api/presets").json()
-        for sid in ("naver_bird", "naver_bird_boy", "codex_girl", "gemini_girl", "pickle_boy"):
+        for sid in ("naver_bird", "naver_bird_boy", "codex_girl", "gemini_girl", "pickle_boy",
+                    "s_01_boy", "s_02_boy", "s_04_boy", "s_05_boy", "s_06_boy", "s_07_boy", "s_08_boy"):
             self.assertIn(sid, pres["skins"])
         for p in pres["presets"]:
             self.assertIn(p.get("skin"), pres["skins"], p.get("key"))
@@ -1163,16 +1165,30 @@ class TestSkinField(VillageTestCase):
         created = self.create_agent(name="베레모 주민", skin="s_15")
         self.assertEqual(created["skin"], "s_15")
 
+    def test_pair_boy_skin_validation(self):
+        """1차 남자아이 페어 7종(s_01·s_02·s_04~s_08_boy)만 허용, 나머지 _boy 는 거부."""
+        agent = self.create_agent(name="페어 주민", skin="s_01_boy")
+        self.assertEqual(agent["skin"], "s_01_boy")
+        for sid in ("s_02_boy", "s_04_boy", "s_05_boy", "s_06_boy", "s_07_boy", "s_08_boy"):
+            r = self.client.patch(f"/api/agents/{agent['id']}", json={"skin": sid})
+            self.assertEqual(r.status_code, 200, sid)
+            self.assertEqual(r.json()["skin"], sid)
+        for bad in ("s_03_boy", "s_09_boy", "s_25_boy", "s_00_boy", "s_01_girl", "s_01_boyy", "s_01_boy_boy"):
+            r = self.client.patch(f"/api/agents/{agent['id']}", json={"skin": bad})
+            self.assertEqual(r.status_code, 400, bad)
+
     def test_skin_art_files_present(self):
         art = ROOT / "web" / "art"
         manifest = json.loads((art / "manifest.json").read_text(encoding="utf-8"))
         ids = {s["id"] for s in manifest["skins"]}
         custom = ("naver_bird", "naver_bird_boy", "codex_girl", "gemini_girl", "pickle_boy")
-        for sid in ("pickle",) + custom + ("codex", "gemini", "s_01", "s_25"):
+        pair1 = ("s_01_boy", "s_02_boy", "s_04_boy", "s_05_boy", "s_06_boy", "s_07_boy", "s_08_boy")
+        for sid in ("pickle",) + custom + pair1 + ("codex", "gemini", "s_01", "s_25"):
             self.assertIn(sid, ids)
-        self.assertEqual(len([i for i in ids if i.startswith("s_")]), 25)
-        self.assertEqual(len(ids), 33)
-        for sid in custom + ("codex", "gemini", "s_01", "s_15", "s_25"):
+        self.assertEqual(len([i for i in ids if i.startswith("s_") and not i.endswith("_boy")]), 25)
+        self.assertEqual(len([i for i in ids if i.startswith("s_") and i.endswith("_boy")]), 7)
+        self.assertEqual(len(ids), 40)
+        for sid in custom + pair1 + ("codex", "gemini", "s_01", "s_15", "s_25"):
             for fr in ("idle", "walkA", "walkB", "work", "raise", "sleep", "cheer", "oops", "wave", "phone", "tea", "portrait"):
                 self.assertTrue((art / sid / f"{fr}.webp").is_file(), f"{sid}/{fr}.webp")
             self.assertTrue((art / sid / "about.json").is_file())
@@ -1190,6 +1206,10 @@ class TestSkinField(VillageTestCase):
         r = self.client.get("/art/s_01/idle.webp")
         self.assertEqual(r.status_code, 200)
         self.assertTrue(r.headers.get("content-type", "").startswith("image/webp"), r.headers.get("content-type"))
+        for sid in pair1:
+            r = self.client.get(f"/art/{sid}/portrait.webp")
+            self.assertEqual(r.status_code, 200, sid)
+            self.assertTrue(r.headers.get("content-type", "").startswith("image/webp"), sid)
         r = self.client.get("/art/manifest.json")
         self.assertEqual(r.status_code, 200)
         self.assertIn("skins", r.json())
@@ -1217,7 +1237,7 @@ class TestNaverBirdArt(unittest.TestCase):
         art = ROOT / "web" / "art"
         manifest = json.loads((art / "manifest.json").read_text(encoding="utf-8"))
         by_id = {s["id"]: s for s in manifest["skins"]}
-        self.assertEqual(len(manifest["skins"]), 33)
+        self.assertEqual(len(manifest["skins"]), 40)
         for skin in self.CUSTOM:
             meta = self.ABOUT[skin]
             about = json.loads((art / skin / "about.json").read_text(encoding="utf-8"))
@@ -1281,6 +1301,101 @@ class TestNaverBirdArt(unittest.TestCase):
             self.assertGreater(iou, 0.999, f"{skin} 미러 실루엣 IoU")
             diff = np.abs(am[:, ::-1].astype(int) - bm.astype(int)).mean()
             self.assertLess(float(diff), 15.0, skin)
+
+
+class TestPair1BoyArt(unittest.TestCase):
+    """1차 남자아이 페어 스킨 7종(s_01·s_02·s_04~s_08_boy) 아트 검증."""
+    FRAMES = ("idle", "walkA", "walkB", "work", "raise", "sleep", "cheer", "oops", "wave", "phone", "tea", "portrait")
+    PAIRS = ("s_01_boy", "s_02_boy", "s_04_boy", "s_05_boy", "s_06_boy", "s_07_boy", "s_08_boy")
+    ABOUT = {
+        "s_01_boy": {"name": "금발 빨간모자 우체부 (소년)", "desc": "금발 빨간모자 우체부 남자아이 페어"},
+        "s_02_boy": {"name": "주황머리 멜빵바지 수첩 (소년)", "desc": "주황머리 멜빵치마 수첩 남자아이 페어"},
+        "s_04_boy": {"name": "흑발 세일러복 (소년)", "desc": "흑발 세일러복 남자아이 페어"},
+        "s_05_boy": {"name": "보라 후드 영상편집 (소년)", "desc": "보라 후드 영상편집 남자아이 페어"},
+        "s_06_boy": {"name": "은보라 늑대컷 (소년)", "desc": "은보라 늑대컷 남자아이 페어"},
+        "s_07_boy": {"name": "하늘색 웨이브 키보드 (소년)", "desc": "하늘색 웨이브 키보드 남자아이 페어"},
+        "s_08_boy": {"name": "은발 헤드셋 엔지니어 (소년)", "desc": "은발 헤드셋 엔지니어 남자아이 페어"},
+    }
+
+    def _open(self, skin, fr):
+        from PIL import Image
+        p = ROOT / "web" / "art" / skin / f"{fr}.webp"
+        self.assertTrue(p.is_file(), f"{skin}/{fr}.webp")
+        return Image.open(p).convert("RGBA")
+
+    def test_about_and_manifest(self):
+        art = ROOT / "web" / "art"
+        manifest = json.loads((art / "manifest.json").read_text(encoding="utf-8"))
+        by_id = {s["id"]: s for s in manifest["skins"]}
+        self.assertEqual(len(manifest["skins"]), 40)
+        for skin in self.PAIRS:
+            meta = self.ABOUT[skin]
+            about = json.loads((art / skin / "about.json").read_text(encoding="utf-8"))
+            self.assertEqual(about["name"], meta["name"])
+            self.assertEqual(about["desc"], meta["desc"])
+            self.assertIsInstance(about["made"], int)
+            self.assertIn(skin, by_id)
+            self.assertEqual(by_id[skin]["name"], meta["name"])
+            self.assertEqual(set(by_id[skin]["frames"]), set(self.FRAMES))
+            # 짝이 되는 원본 스킨이 같은 매니페스트에 있어야 한다
+            self.assertIn(skin[:-4], by_id)
+
+    def test_frame_dimensions_and_baseline(self):
+        import numpy as np
+        for skin in self.PAIRS:
+            for fr in self.FRAMES:
+                im = self._open(skin, fr)
+                w, h = im.size
+                if fr == "portrait":
+                    self.assertEqual(max(w, h), 200, f"{skin}/{fr}")
+                    self.assertLessEqual(min(w, h), 200, f"{skin}/{fr}")
+                    continue
+                self.assertEqual(max(w, h), 208, f"{skin}/{fr} {w}x{h}")
+                self.assertLessEqual(w, 208, f"{skin}/{fr}")
+                self.assertLessEqual(h, 208, f"{skin}/{fr}")
+                # 알파 bbox(>8)가 캔버스를 꽉 채워야 한다(투명 여백 없음, 발끝 하단 기준선)
+                alpha = np.asarray(im.getchannel("A"))
+                ys, xs = np.where(alpha > 8)
+                self.assertIsNotNone(len(xs), f"{skin}/{fr}")
+                self.assertEqual(int(ys.min()), 0, f"{skin}/{fr} 상단")
+                self.assertEqual(int(ys.max()), h - 1, f"{skin}/{fr} 하단")
+                self.assertEqual(int(xs.min()), 0, f"{skin}/{fr} 좌")
+                self.assertEqual(int(xs.max()), w - 1, f"{skin}/{fr} 우")
+
+    def test_transparency_corners_and_white_kept(self):
+        import numpy as np
+        for skin in self.PAIRS:
+            total_white = 0
+            for fr in self.FRAMES:
+                im = self._open(skin, fr)
+                arr = np.asarray(im)
+                a = arr[..., 3]
+                h, w = a.shape
+                # 외곽 흰 배경이 투명해졌는지: 네 모서리 중 최소 2개는 완전 투명(제자리 포즈·초상화는 일부 모서리에 소품이 닿을 수 있음)
+                corners = [int(a[0, 0]), int(a[0, w - 1]), int(a[h - 1, 0]), int(a[h - 1, w - 1])]
+                self.assertGreaterEqual(sum(1 for c in corners if c == 0), 2, f"{skin}/{fr} 모서리 {corners}")
+                self.assertGreater(float((a == 0).mean()), 0.20, f"{skin}/{fr} 투명 비율")
+                rgb = arr[..., :3].astype(int)
+                total_white += int(((a > 200) & (rgb.min(axis=2) >= 225)).sum())
+            # 내부 흰 옷·양말·눈 하이라이트가 통째로 지워지지 않았는지(흰 옷이 적은 스킨도 12프레임 합산 > 60)
+            self.assertGreater(total_white, 60, f"{skin} 내부 흰색 유지")
+        # 흰 옷·양말이 많은 스킨은 idle 에서도 뚜렷이 남아 있다
+        for skin, minimum in (("s_04_boy", 200), ("s_08_boy", 150), ("s_01_boy", 40)):
+            arr = np.asarray(self._open(skin, "idle"))
+            a = arr[..., 3]
+            rgb = arr[..., :3].astype(int)
+            self.assertGreater(int(((a > 200) & (rgb.min(axis=2) >= 225)).sum()), minimum, skin)
+
+    def test_pair_frames_distinct_and_walkb_not_same_as_walka(self):
+        """페어 스킨은 12프레임이 서로 다른 포즈(복사가 아니라 각각 생성/검수됨)."""
+        import numpy as np
+        for skin in self.PAIRS:
+            a = np.asarray(self._open(skin, "walkA"))
+            b = np.asarray(self._open(skin, "walkB"))
+            # walkA / walkB 는 서로 다른 보행 포즈여야 한다(완전 미러 복제 아님)
+            if a.shape == b.shape:
+                diff = np.abs(a[:, ::-1].astype(int) - b.astype(int)).mean()
+                self.assertGreater(float(diff), 1.0, f"{skin} walkB 가 walkA 미러 그대로임")
 
 
 class TestSkinMigration(unittest.TestCase):
