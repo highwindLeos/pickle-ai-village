@@ -7,6 +7,7 @@
       "role": "마을 촌장 · 우편함 허브",
       "adapter_type": "bridge",
       "color": "#34d399",
+      "skin": "pickle",
       "is_chief": true,
       "in_village": true,
       "sort_order": 0,
@@ -23,11 +24,15 @@
       "role": "개발 반장 (터미널 CLI)",
       "adapter_type": "cli",
       "color": "#f59e0b",
+      "skin": "s_08",
       "boss_id": "pickle",
       "sort_order": 1,
       "config": {
         "command": "claude",
-        "args": ["-p", "{prompt}"],
+        "args": [
+          "-p",
+          "{prompt}"
+        ],
         "cwd": "",
         "timeout_s": 300,
         "folder": "to-claude",
@@ -40,11 +45,15 @@
       "role": "개발 요원",
       "adapter_type": "cli",
       "color": "#60a5fa",
+      "skin": "codex",
       "boss_id": "claude-code",
       "sort_order": 2,
       "config": {
         "command": "codex",
-        "args": ["exec", "{prompt}"],
+        "args": [
+          "exec",
+          "{prompt}"
+        ],
         "cwd": "",
         "timeout_s": 300,
         "bridge_id": "codex"
@@ -56,11 +65,15 @@
       "role": "조사·리서치 요원",
       "adapter_type": "cli",
       "color": "#a78bfa",
+      "skin": "gemini",
       "boss_id": "claude-code",
       "sort_order": 3,
       "config": {
         "command": "gemini",
-        "args": ["-p", "{prompt}"],
+        "args": [
+          "-p",
+          "{prompt}"
+        ],
         "cwd": "",
         "timeout_s": 300,
         "folder": "to-gemini",
@@ -73,6 +86,7 @@
       "role": "콘텐츠 반장 (Meta Muse API)",
       "adapter_type": "openai_compat",
       "color": "#f472b6",
+      "skin": "s_15",
       "boss_id": "pickle",
       "sort_order": 4,
       "config": {
@@ -90,6 +104,7 @@
       "role": "검색·일상 도우미 (수동 핸드오프)",
       "adapter_type": "manual_handoff",
       "color": "#22c55e",
+      "skin": "s_03",
       "boss_id": "meta-muse",
       "sort_order": 5,
       "config": {
@@ -108,6 +123,7 @@
       "role": "모두의 AI · 생활 도우미 (SKT)",
       "adapter_type": "manual_handoff",
       "color": "#ef4444",
+      "skin": "s_01",
       "boss_id": "meta-muse",
       "sort_order": 6,
       "config": {
@@ -126,6 +142,7 @@
       "role": "모두의 AI · 일정 도우미 (KT)",
       "adapter_type": "manual_handoff",
       "color": "#06b6d4",
+      "skin": "s_14",
       "boss_id": "meta-muse",
       "sort_order": 7,
       "config": {
@@ -144,6 +161,7 @@
       "role": "모두의 AI · 상담 도우미 (카카오)",
       "adapter_type": "manual_handoff",
       "color": "#facc15",
+      "skin": "s_10",
       "boss_id": "meta-muse",
       "sort_order": 8,
       "config": {

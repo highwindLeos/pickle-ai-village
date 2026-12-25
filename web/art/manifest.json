@@ -1,0 +1,536 @@
+{
+ "skins": [
+  {
+   "id": "pickle",
+   "name": "피클 촌장 (민트 도트)",
+   "desc": "민트색 ㅊ 휘장과 금빛 왕관을 쓴 마을 촌장 도트 캐릭터",
+   "frames": [
+    "pixel"
+   ],
+   "pixel": true
+  },
+  {
+   "id": "codex",
+   "name": "코덱스 소년 (GPT 인형)",
+   "desc": "codex 주민 기본 캐릭터 (로고 인형 든 소년)",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "gemini",
+   "name": "제미나이 소년 (별 인형)",
+   "desc": "gemini 주민 기본 캐릭터 (로고 인형 든 소년)",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_01",
+   "name": "금발 빨간모자 우체부",
+   "desc": "금발 빨간모자 우체부",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_02",
+   "name": "주황머리 멜빵치마 수첩",
+   "desc": "주황머리 멜빵치마 수첩",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_03",
+   "name": "연두머리 초록 인형",
+   "desc": "연두머리 초록 인형",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_04",
+   "name": "흑발 세일러복",
+   "desc": "흑발 세일러복",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_05",
+   "name": "보라 후드 영상편집",
+   "desc": "보라 후드 영상편집",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_06",
+   "name": "은보라 늑대컷",
+   "desc": "은보라 늑대컷",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_07",
+   "name": "하늘색 웨이브 키보드",
+   "desc": "하늘색 웨이브 키보드",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_08",
+   "name": "은발 헤드셋 엔지니어",
+   "desc": "은발 헤드셋 엔지니어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_09",
+   "name": "와인색 포니테일",
+   "desc": "와인색 포니테일",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_10",
+   "name": "주황 별머리핀",
+   "desc": "주황 별머리핀",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_11",
+   "name": "복숭아 단발",
+   "desc": "복숭아 단발",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_12",
+   "name": "베레모 감독",
+   "desc": "베레모 감독",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_13",
+   "name": "주황 땋은머리 장바구니",
+   "desc": "주황 땋은머리 장바구니",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_14",
+   "name": "청록 브릿지 카메라",
+   "desc": "청록 브릿지 카메라",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_15",
+   "name": "초록 베레모 분홍머리",
+   "desc": "초록 베레모 분홍머리",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_16",
+   "name": "벙거지 모자 캠핑",
+   "desc": "벙거지 모자 캠핑",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_17",
+   "name": "빨간 두건 장사꾼",
+   "desc": "빨간 두건 장사꾼",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_18",
+   "name": "분홍 사이드포니",
+   "desc": "분홍 사이드포니",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_19",
+   "name": "장바구니 문 리트리버",
+   "desc": "장바구니 문 리트리버",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_20",
+   "name": "갈색머리 탐험가 가운",
+   "desc": "갈색머리 탐험가 가운",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_21",
+   "name": "단발 기자 코트",
+   "desc": "단발 기자 코트",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_22",
+   "name": "보라 땋은머리 메이드",
+   "desc": "보라 땋은머리 메이드",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_23",
+   "name": "안경 긴머리 작가",
+   "desc": "안경 긴머리 작가",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_24",
+   "name": "남색머리 헤드폰",
+   "desc": "남색머리 헤드폰",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_25",
+   "name": "분홍 웨이브 베레모",
+   "desc": "분홍 웨이브 베레모",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  }
+ ],
+ "props": [
+  "tree",
+  "flowers",
+  "mailbox",
+  "mailboxFlag",
+  "letter",
+  "sign",
+  "crown",
+  "sparkle"
+ ]
+}

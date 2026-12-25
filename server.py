@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import mimetypes
 import os
 import sys
 import threading
@@ -41,8 +42,11 @@ from adapters import ADAPTER_CLASSES, ADAPTER_TYPES, get_adapter
 from adapters.base import AdapterResult
 from bridge_sync import BridgeSync
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 WEB_DIR = BASE_DIR / "web"
+
+# 캐릭터 스킨(web/art/<skin>/) — pickle 은 자체 민트 도트 촌장, 나머지는 agent-village 아트(MIT)
+SKINS = ("pickle", "codex", "gemini") + tuple(f"s_{i:02d}" for i in range(1, 26))
 
 BRIDGE = BridgeSync()
 EXECUTOR = ThreadPoolExecutor(max_workers=6, thread_name_prefix="village-worker")
@@ -490,6 +494,7 @@ class AgentCreate(BaseModel):
     adapter_type: str = "manual_handoff"
     config: dict = Field(default_factory=dict)
     color: str = "#6ee7b7"
+    skin: str = ""
     is_chief: bool = False
     in_village: bool = True
     boss_id: Optional[str] = None
@@ -502,6 +507,7 @@ class AgentUpdate(BaseModel):
     adapter_type: Optional[str] = None
     config: Optional[dict] = None
     color: Optional[str] = None
+    skin: Optional[str] = None
     is_chief: Optional[bool] = None
     in_village: Optional[bool] = None
     boss_id: Optional[str] = None
@@ -557,6 +563,7 @@ def build_state() -> dict:
             "idle": sum(1 for a in agents if a["status"] == "idle"),
         },
         "adapter_types": ADAPTER_TYPES,
+        "skins": list(SKINS),
     }
 
 
@@ -605,74 +612,74 @@ def _manual(app_name: str, app_url: str = "", steps: list[str] | None = None) ->
 
 PRESETS = [
     {"key": "meta-muse", "emoji": "🎨", "label": "Meta Muse (공식 API)", "name": "메타 뮤즈", "role": "콘텐츠 반장",
-     "color": "#f472b6", "adapter_type": "openai_compat",
+     "color": "#f472b6", "skin": "s_15", "adapter_type": "openai_compat",
      "config": {"base_url": "https://api.meta.ai/v1", "model": "muse-wonder-1.0", "env_var": "MODEL_API_KEY",
                 "temperature": 0.4, "max_tokens": 1500, "timeout_s": 90},
      "note": "Meta 공식 Model API · OpenAI 호환 · .env에 MODEL_API_KEY 필요"},
     {"key": "claude-code", "emoji": "🤖", "label": "Claude Code (CLI)", "name": "Claude Code", "role": "개발 반장",
-     "color": "#f59e0b", "adapter_type": "cli",
+     "color": "#f59e0b", "skin": "s_08", "adapter_type": "cli",
      "config": {"command": "claude", "args": ["-p", "{prompt}"], "timeout_s": 300, "cwd": "", "folder": "to-claude", "bridge_id": "claude-code"},
      "note": "이 PC에 claude CLI 설치·로그인 필요 · 우편함 연결 시 to-claude/로도 편지 수신"},
     {"key": "codex", "emoji": "🧑‍💻", "label": "Codex (CLI)", "name": "Codex", "role": "개발 요원",
-     "color": "#60a5fa", "adapter_type": "cli",
+     "color": "#60a5fa", "skin": "codex", "adapter_type": "cli",
      "config": {"command": "codex", "args": ["exec", "{prompt}"], "timeout_s": 300, "cwd": "", "bridge_id": "codex"},
      "note": "이 PC에 codex CLI 설치 필요"},
     {"key": "gemini", "emoji": "💎", "label": "Gemini (CLI)", "name": "Gemini", "role": "조사·리서치",
-     "color": "#a78bfa", "adapter_type": "cli",
+     "color": "#a78bfa", "skin": "gemini", "adapter_type": "cli",
      "config": {"command": "gemini", "args": ["-p", "{prompt}"], "timeout_s": 300, "cwd": "", "folder": "to-gemini", "bridge_id": "gemini"},
      "note": "gemini CLI(또는 agy) 설치 필요 · 우편함 연결 시 to-gemini/로도 편지 수신"},
     {"key": "muse-cli", "emoji": "🎧", "label": "Muse Code (CLI)", "name": "Muse Code", "role": "에이전트",
-     "color": "#f472b6", "adapter_type": "cli",
+     "color": "#f472b6", "skin": "s_25", "adapter_type": "cli",
      "config": {"command": "muse", "args": ["-p", "{prompt}"], "timeout_s": 300, "cwd": ""},
      "note": "muse CLI 인자 형식은 `muse --help`로 확인 후 수정 (미검증)"},
     {"key": "naver-bird", "emoji": "🐦", "label": "Naver Bird (수동 핸드오프)", "name": "네이버 버드", "role": "검색·일상 도우미",
-     "color": "#22c55e", "adapter_type": "manual_handoff",
+     "color": "#22c55e", "skin": "s_03", "adapter_type": "manual_handoff",
      "config": _manual("네이버 버드 (NAVER 앱)", "", ["NAVER 앱에서 '버드'를 열어요", "아래 지시를 복사해 붙여넣고 실행해요", "버드의 답변을 복사해 여기에 붙여넣고 제출해요"]),
      "note": "공식 외부 API 아직 없음(내년 초 예정) → 지시 복사·결과 붙여넣기"},
     {"key": "naver-bird-proxy", "emoji": "🐦", "label": "Naver Bird (로컬 프록시 · 비공식)", "name": "네이버 버드 (프록시)", "role": "검색·일상 도우미",
-     "color": "#22c55e", "adapter_type": "http_proxy",
+     "color": "#22c55e", "skin": "s_03", "adapter_type": "http_proxy",
      "config": {"url": "http://127.0.0.1:8095/v1/chat/completions", "method": "POST",
                 "body_template": {"model": "bird", "messages": [{"role": "user", "content": "{prompt}"}]},
                 "response_path": "choices.0.message.content", "timeout_s": 90, "env_var": ""},
      "note": "비공식 Birdomation 로컬 프록시(127.0.0.1:8095)를 직접 켰을 때만 연동"},
     {"key": "adot", "emoji": "🇰🇷", "label": "모두의 AI · 에이닷올(SKT)", "name": "에이닷올", "role": "모두의 AI · 생활 도우미",
-     "color": "#ef4444", "adapter_type": "manual_handoff",
+     "color": "#ef4444", "skin": "s_01", "adapter_type": "manual_handoff",
      "config": _manual("모두의 AI · 에이닷올 (SKT)", "https://ai4all.go.kr/",
                        ["ai4all.go.kr 접속 또는 휴대폰에서 '에이닷' 열기", "아래 지시를 복사해 붙여넣고 작업을 부탁해요", "결과를 복사해 여기에 붙여넣고 제출해요"]),
      "note": "공개 호출 API 없음 → 수동 핸드오프 (추후 공식 API 공개 시 OpenAI 호환으로 교체)"},
     {"key": "eumcube", "emoji": "🇰🇷", "label": "모두의 AI · 이음큐브(KT)", "name": "이음큐브", "role": "모두의 AI · 일정 도우미",
-     "color": "#06b6d4", "adapter_type": "manual_handoff",
+     "color": "#06b6d4", "skin": "s_14", "adapter_type": "manual_handoff",
      "config": _manual("모두의 AI · 이음큐브 (KT)", "https://ai4all.go.kr/",
                        ["ai4all.go.kr 접속 또는 KT 서비스에서 '이음큐브' 열기", "아래 지시를 복사해 붙여넣고 작업을 부탁해요", "결과를 복사해 여기에 붙여넣고 제출해요"]),
      "note": "공개 호출 API 없음 → 수동 핸드오프"},
     {"key": "toktalk", "emoji": "🇰🇷", "label": "모두의 AI · 톡톡박사(카카오)", "name": "톡톡박사", "role": "모두의 AI · 상담 도우미",
-     "color": "#facc15", "adapter_type": "manual_handoff",
+     "color": "#facc15", "skin": "s_10", "adapter_type": "manual_handoff",
      "config": _manual("모두의 AI · 톡톡박사 (카카오)", "https://ai4all.go.kr/",
                        ["카카오톡에서 '톡톡박사' 채널 열기 (또는 ai4all.go.kr)", "아래 지시를 복사해 붙여넣고 물어봐요", "답변을 복사해 여기에 붙여넣고 제출해요"]),
      "note": "공개 호출 API 없음 → 수동 핸드오프"},
     {"key": "pickle-chief", "emoji": "🥒", "label": "피클 촌장 (우편함 허브)", "name": "피클 촌장", "role": "마을 촌장 · 허브",
-     "color": "#34d399", "adapter_type": "bridge", "is_chief": True,
+     "color": "#34d399", "skin": "pickle", "adapter_type": "bridge", "is_chief": True,
      "config": {"folder": "to-pickle", "bridge_from": "village", "bridge_to": "pickle", "app_name": "Pickle"},
      "note": "to-pickle/ 우편함으로 요청·보고를 주고받는 촌장 (새로 추가하면 기존 촌장이 교체돼요)"},
     {"key": "ollama", "emoji": "🦙", "label": "Ollama (로컬 모델)", "name": "올라마", "role": "로컬 LLM",
-     "color": "#94a3b8", "adapter_type": "openai_compat",
+     "color": "#94a3b8", "skin": "s_20", "adapter_type": "openai_compat",
      "config": {"base_url": "http://127.0.0.1:11434/v1", "model": "qwen2.5:7b", "env_var": "", "timeout_s": 180},
      "note": "Ollama가 켜져 있으면 API 키 없이 무료로 로컬 모델과 대화"},
     {"key": "openai-custom", "emoji": "🔑", "label": "OpenAI 호환 (직접 입력)", "name": "새 API 주민", "role": "에이전트",
-     "color": "#38bdf8", "adapter_type": "openai_compat",
+     "color": "#38bdf8", "skin": "s_23", "adapter_type": "openai_compat",
      "config": {"base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini", "env_var": "OPENAI_API_KEY", "timeout_s": 90},
      "note": "base_url·model·env_var(키 환경변수 이름)를 입력하세요"},
     {"key": "cli-custom", "emoji": "💻", "label": "CLI (직접 입력)", "name": "새 CLI 주민", "role": "에이전트",
-     "color": "#fb923c", "adapter_type": "cli",
+     "color": "#fb923c", "skin": "s_08", "adapter_type": "cli",
      "config": {"command": "", "args": ["-p", "{prompt}"], "timeout_s": 300, "cwd": ""},
      "note": "command에 실행 파일 이름, args에 인자 ({prompt} 자리에 지시문이 들어감)"},
     {"key": "proxy-custom", "emoji": "🔌", "label": "HTTP 프록시 (직접 입력)", "name": "새 프록시 주민", "role": "에이전트",
-     "color": "#2dd4bf", "adapter_type": "http_proxy",
+     "color": "#2dd4bf", "skin": "s_14", "adapter_type": "http_proxy",
      "config": {"url": "", "method": "POST", "body_template": {"prompt": "{prompt}", "title": "{title}", "agent": "{agent}"},
                 "response_path": "", "timeout_s": 90, "env_var": ""},
      "note": "url과 응답 경로(response_path)를 입력하세요"},
     {"key": "manual-custom", "emoji": "📋", "label": "수동 핸드오프 (직접 입력)", "name": "새 주민", "role": "에이전트",
-     "color": "#6ee7b7", "adapter_type": "manual_handoff",
+     "color": "#6ee7b7", "skin": "s_02", "adapter_type": "manual_handoff",
      "config": _manual("외부 AI", ""),
      "note": "어떤 AI든 지시 복사 → 결과 붙여넣기로 함께 작업"},
 ]
@@ -680,7 +687,7 @@ PRESETS = [
 
 @app.get("/api/presets")
 def api_presets():
-    return {"presets": PRESETS, "adapter_types": ADAPTER_TYPES}
+    return {"presets": PRESETS, "adapter_types": ADAPTER_TYPES, "skins": list(SKINS)}
 
 
 # ---------------------------------------------------------------- 주민 (agents)
@@ -688,6 +695,11 @@ def api_presets():
 def _validate_adapter(adapter_type: str) -> None:
     if adapter_type not in ADAPTER_CLASSES:
         raise HTTPException(400, f"알 수 없는 어댑터 형식이에요: {adapter_type}")
+
+
+def _validate_skin(skin: Optional[str]) -> None:
+    if skin and skin not in SKINS:
+        raise HTTPException(400, f"알 수 없는 캐릭터 스킨이에요: {skin}")
 
 
 @app.get("/api/agents")
@@ -698,6 +710,7 @@ def api_agents():
 @app.post("/api/agents")
 def api_agent_create(payload: AgentCreate):
     _validate_adapter(payload.adapter_type)
+    _validate_skin(payload.skin)
     data = payload.model_dump()
     chief = db.get_chief()
     if not data.get("is_chief") and not data.get("boss_id") and chief:
@@ -736,6 +749,8 @@ def api_agent_update(agent_id: str, payload: AgentUpdate):
     fields = payload.model_dump(exclude_unset=True)
     if "adapter_type" in fields and fields["adapter_type"]:
         _validate_adapter(fields["adapter_type"])
+    if "skin" in fields:
+        _validate_skin(fields["skin"])
     try:
         old_chief = agent["is_chief"]
         updated = db.update_agent(agent_id, fields)
@@ -870,6 +885,9 @@ async def config_error_handler(request: Request, exc: db.ConfigError):
 
 
 if WEB_DIR.is_dir():
+    # 일부 Windows/Python 환경에는 .webp MIME 등록이 없어 text/plain으로 나가는 것을 막는다
+    mimetypes.add_type("image/webp", ".webp")
+    mimetypes.add_type("application/json", ".json")
     app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
 
 

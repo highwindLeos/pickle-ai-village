@@ -2,9 +2,11 @@
 
 **피클(Pickle)이 촌장(허브)**이 되어, Claude Code · Codex · Gemini · Meta Muse · Naver Bird · 모두의 AI(에이닷올 · 이음큐브 · 톡톡박사) 같은 여러 AI 에이전트가 **한 마을에서 지시·협업·보고**를 주고받는 **PC용 독립 웹앱**입니다.
 
-- 2D 도트/RPG 스타일 마을 화면 (외부 이미지·CDN 없이 브라우저가 직접 그림)
-- 주민 상태: 🟢 **일하는 중**(이동·작업 애니메이션) · 🔴 **확인/수동 입력 필요**(손들기 ✋) · ⚪ **쉬는 중**(zZ)
-- 주민을 클릭하면 상세 패널: 역할 · 어댑터 · 연결 진단 · 작업/대화 이력 · **지시 보내기** · **협업 요청** · **수동 핸드오프 결과 붙여넣기** · **상관/부하 설정**
+- 2D 도트/RPG 스타일 마을 화면 (자체 Canvas 픽셀아트 배경 · 외부 CDN 0)
+- **캐릭터 스킨 28종**: 강C님 `agent-village` 아트(MIT)의 캐릭터 27종(`codex`·`gemini`·`s_01`~`s_25`)과 자체 민트 도트 **피클 촌장(`pickle`)**, 마을 소품(나무·꽃·우체통·간판·왕관·편지·반짝이)
+- 주민 상태: 🟢 **일하는 중**(이동·작업 애니메이션) · 🔴 **확인/수동 입력 필요**(손들기) · ⚪ **쉬는 중**(수면 zZ)
+- 낮/밤 마을 전환 토글 · 조직도 보기 · 좌하단 `마을 밖` 트레이 · 우편함 뱃지
+- 주민을 클릭하면 상세 패널: 도트/캐릭터 초상화 · 역할 · 어댑터 · 연결 진단 · 작업/대화 이력 · **지시 보내기** · **협업 요청** · **수동 핸드오프 결과 붙여넣기** · **캐릭터 스킨 변경** · **상관/부하 설정**
 - 기본 포트 `127.0.0.1:8792` (에이전트빌리지 기본 8791과 충돌 방지, `.env`로 변경)
 - Windows 우선 지원 + macOS/Linux 호환 · 모바일(같은 와이파이)에서도 열 수 있는 반응형 레이아웃
 
@@ -56,18 +58,33 @@ cd pickle-ai-village
 
 ## 🖥 화면 사용법
 
-1. **상단 HUD** — 🟢 일하는 중 / 🔴 확인 필요 / ⚪ 쉬는 중 인원수, `📮 우편함` 동기화 버튼, `＋ 새 주민 추가`
-2. **마을 캔버스** — 중앙 우체국·촌장 집 앞에 **피클 촌장**(민트색 `ㅊ` 휘장·왕관)이 있고, 나머지 주민은 광장에 모여 있습니다. 주민 이름표 또는 캐릭터를 누르면 오른쪽 **상세 패널**이 열립니다.
+1. **상단 HUD** — 나무 프레임 마을 현황판(🟢 일하는 중 / 🔴 확인 필요 / ⚪ 쉬는 중 / 우편함 뱃지), 우측 액션 바(`🌙/☀️ 낮·밤 전환`, `조직도 보기`, `목록·로그 토글`, `우편함 동기화`, `＋ 새 주민 추가`)
+2. **마을 캔버스** — 중앙 민트 돌바닥 광장의 촌장 우체국 앞에 **피클 촌장**이 있고, 나머지 주민은 각자 스킨 캐릭터로 광장에 모여 있습니다. 주민 이름표 또는 캐릭터를 누르면 오른쪽 **상세 패널**이 열립니다.
+   - 상태별 애니메이션: 일하는 중 `walkA↔walkB`/`work` · 확인 필요 `raise`(점프) · 쉬는 중 `sleep`+`zZ` · 완료 직후 `cheer` · 실패 `oops` · 편지 전달 `phone`
+   - 우편함에 새 편지가 있으면 우체통 깃발이 올라가고 반짝입니다. 작업을 보내면 주민 사이로 편지가 날아갑니다.
 3. **상세 패널**
    - 🩺 **연결 진단** — CLI 설치 여부, API 키 환경변수 설정 여부, 프록시 연결 상태를 값 노출 없이 확인
    - ✋ **진행 중인 작업** — 수동 핸드오프 카드의 `📋 지시 복사` → 해당 AI에 붙여넣기 → 결과를 붙여넣고 `✅ 결과 제출 · 완료 보고` → 촌장·상관에게 자동 보고
    - 📨 **지시 보내기** — 보내는 사람(기본 촌장) 선택, `부하에게도 연쇄 전달` 체크 시 조직도 아래 부하들에게도 같은 지시가 전달됩니다
    - 🤝 **다른 주민에게 협업 요청** — 주민 → 주민 위임 작업
-   - ✏️ **편집 / 🗑 삭제** — 이름·역할·색·상관·마을 안팎·어댑터 설정. 촌장은 다른 주민을 촌장으로 지정하기 전에는 삭제할 수 없습니다
+   - 🎨 **캐릭터 스킨** — `✏️ 편집` 모달에서 스킨 갤러리(28종)를 눌러 원하는 캐릭터로 바로 변경
+   - ✏️ **편집 / 🗑 삭제** — 이름·역할·색·스킨·상관·마을 안팎·어댑터 설정. 촌장은 다른 주민을 촌장으로 지정하기 전에는 삭제할 수 없습니다
 4. **최근 작업 / 실시간 활동 로그 / 우편함**
    - 작업 상태: ⏳ 대기 · 🟢 진행 중 · ✋ 입력 대기 · ✅ 완료 · ❌ 실패 · 🚫 취소
    - 우편함: 받은 편지 📥 · 보낸 편지 📤, `보관`을 누르면 저장소의 `archive/`로 이동
 5. **모바일** — PC의 `.env`에서 `HOST=0.0.0.0` 으로 바꾸고 재시작한 뒤, 폰에서 `http://<PC 내부 IP>:8792` 접속 (집 와이파이 안에서만 사용하세요)
+
+---
+
+## 🎨 캐릭터 스킨과 아트 출처
+
+- 기본 매핑: 피클 촌장 `pickle`(자체 민트 도트 + `crown.webp`) · Claude Code `s_08` · Codex `codex` · Gemini `gemini` · 메타 뮤즈 `s_15` · 네이버 버드 `s_03` · 에이닷올 `s_01` · 이음큐브 `s_14` · 톡톡박사 `s_10`
+- `skin` 값은 `pickle` · `codex` · `gemini` · `s_01` ~ `s_25` 중 하나이며 비워 두면 비슷한 기본 캐릭터가 자동 배정됩니다.
+- 아트 파일은 `web/art/<skin>/<frame>.webp` 와 `web/art/props/` 에 있습니다. (idle · walkA · walkB · work · raise · sleep · cheer · oops · wave · phone · tea · portrait)
+- 캐릭터·소품 이미지 출처: **agent-village — 강C (MIT License, Copyright (c) 2026 강C)**. 원본 PNG를 WebP로 축소·재인코딩해 포함했습니다.
+  - 라이선스 원문: [`web/art/LICENSE-agent-village.txt`](web/art/LICENSE-agent-village.txt)
+  - 전체 고지: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
+- 이미지 로딩에 실패하면 자동으로 도트 캐릭터 폴백으로 그려 화면이 깨지지 않습니다.
 
 ---
 
@@ -176,9 +193,9 @@ curl -X POST http://127.0.0.1:8792/api/agents -H "Content-Type: application/json
 | GET | `/api/health` | 상태 확인 |
 | GET | `/api/state` | 주민·작업·로그·우편함·통계 전체 |
 | GET | `/api/events` | SSE 실시간 상태 신호(버전 변경 시) |
-| GET | `/api/presets` | 새 주민 프리셋·어댑터 종류 |
-| GET/POST | `/api/agents` | 주민 목록 / 추가 |
-| GET/PATCH/DELETE | `/api/agents/{id}` | 주민 상세 / 편집 / 삭제 |
+| GET | `/api/presets` | 새 주민 프리셋·어댑터 종류·스킨 목록(`skins`) |
+| GET/POST | `/api/agents` | 주민 목록 / 추가 (`skin` 필드 지원) |
+| GET/PATCH/DELETE | `/api/agents/{id}` | 주민 상세 / 편집(`skin` 변경 가능) / 삭제 |
 | POST | `/api/agents/{id}/test` | 연결 안전 진단 (CLI·키·프록시) |
 | POST | `/api/agents/{id}/ack` | 새 편지 확인 완료 처리 |
 | GET/POST | `/api/tasks` | 작업 목록 / 지시 보내기 (`from_agent_id`, `cascade`) |
@@ -209,10 +226,14 @@ pickle-ai-village/
 │   ├── manual_handoff_adapter.py# API 없는 AI용 카드형 핸드오프
 │   └── bridge_adapter.py    # 우편함 편지 발송(답장 reply_to로 자동 완료)
 ├── web/
-│   ├── index.html           # 한국어 UI (마을 캔버스·HUD·상세 패널·모달)
-│   ├── style.css            # 다크/라이트 균형 반응형 스타일 (44px 터치 영역)
-│   └── app.js               # 캔버스 렌더링·SSE·드로어·모달 (외부 라이브러리 0)
-├── config/agents.example.json  # 기본 주민 9명 프리셋
+│   ├── index.html           # 한국어 UI (마을 캔버스·HUD·조직도·상세 패널·모달·스킨 갤러리)
+│   ├── style.css            # 따뜻한 도트 RPG 테마 · 낮/밤 모드 · 반응형 (44px 터치 영역)
+│   ├── app.js               # 캔버스 픽셀아트 마을·스킨 애니메이션·SSE·드로어·모달 (외부 라이브러리 0)
+│   └── art/                 # 캐릭터 스킨 27종(codex·gemini·s_01~s_25) + props WebP, about.json, manifest.json
+│       ├── LICENSE-agent-village.txt   # agent-village 아트 MIT 라이선스 원문
+│       └── props/           # tree · flowers · mailbox · mailboxFlag · letter · sign · crown · sparkle
+├── config/agents.example.json  # 기본 주민 9명 프리셋 (skin 매핑 포함)
+├── THIRD_PARTY_NOTICES.md   # 제3자 저작물(MIT) 고지
 ├── tests/test_village.py    # 자동 테스트 (unittest)
 ├── requirements.txt
 ├── .env.example
@@ -248,6 +269,7 @@ python -m unittest discover -s tests -v
 - `bridge_sync` 임시 폴더: 편지 발송 → 답장(`reply_to`) 자동 완료 → 보관
 - `cli` 어댑터: 없는 명령 실패 처리 · `/bin/sh`(또는 `cmd`)로 실제 subprocess 성공 테스트
 - API 엔드포인트(health·state·agents·tasks·test·bridge) + 비밀값 저장 차단
+- 캐릭터 스킨: 시드 매핑·`skin` 생성/수정/검증·아트 파일(WebP·MIT 라이선스·고지)·옛 DB 자동 마이그레이션
 - JS 문법 검사(`esprima` 있으면 `web/app.js` 파싱)
 
 ## ⚠️ 미검증 항목

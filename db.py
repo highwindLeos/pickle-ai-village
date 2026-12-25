@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS agents (
     adapter_type TEXT NOT NULL DEFAULT 'manual_handoff',
     config TEXT NOT NULL DEFAULT '{}',
     color TEXT NOT NULL DEFAULT '#6ee7b7',
+    skin TEXT NOT NULL DEFAULT '',
     is_chief INTEGER NOT NULL DEFAULT 0,
     in_village INTEGER NOT NULL DEFAULT 1,
     boss_id TEXT,
@@ -136,6 +137,16 @@ CREATE INDEX IF NOT EXISTS idx_mailbox_path ON mailbox_events(folder, filename, 
 
 
 # ---------------------------------------------------------------- helpers
+
+def clean_skin(value) -> str:
+    """주민 캐릭터 스킨 id 정리/검증. 빈 값은 '자동 기본 매핑'을 뜻한다."""
+    skin = str(value or "").strip().lower()
+    if not skin:
+        return ""
+    if not re.fullmatch(r"[a-z0-9_]{1,24}", skin):
+        raise ConfigError("스킨 이름은 영문 소문자·숫자·밑줄(_) 24자 이내로 적어 주세요.")
+    return skin
+
 
 def validate_config(config) -> dict:
     """config dict 검증: 비밀값 직접 저장 금지."""
@@ -250,6 +261,7 @@ def create_agent(data: dict, *, internal: bool = False) -> dict:
         raise ConfigError("주민 이름을 입력해 주세요.")
     adapter_type = (data.get("adapter_type") or "manual_handoff").strip()
     config = validate_config(data.get("config") or {})
+    skin = clean_skin(data.get("skin"))
     agent_id = (data.get("id") or "").strip() or "a_" + uuid.uuid4().hex[:8]
     if not re.fullmatch(r"[A-Za-z0-9_\-가-힣]{1,48}", agent_id):
         raise ConfigError("주민 id는 영문·숫자·-_·한글 48자 이내로 해 주세요.")
@@ -275,9 +287,9 @@ def create_agent(data: dict, *, internal: bool = False) -> dict:
             sort_order = int(data["sort_order"])
         conn.execute(
             """INSERT INTO agents
-               (id, name, role, adapter_type, config, color, is_chief, in_village, boss_id,
+               (id, name, role, adapter_type, config, color, skin, is_chief, in_village, boss_id,
                 status, status_detail, mail_pending, sort_order, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', '', 0, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', '', 0, ?, ?, ?)""",
             (
                 agent_id,
                 name,
@@ -285,6 +297,7 @@ def create_agent(data: dict, *, internal: bool = False) -> dict:
                 adapter_type,
                 json.dumps(config, ensure_ascii=False),
                 data.get("color") or "#6ee7b7",
+                skin,
                 1 if data.get("is_chief") else 0,
                 1 if data.get("in_village", True) else 0,
                 boss_id,
@@ -303,7 +316,7 @@ def update_agent(agent_id: str, fields: dict) -> dict:
     fields = dict(fields)
     has_boss_field = "boss_id" in fields
     boss_value = fields.pop("boss_id", None)
-    allowed = ("name", "role", "adapter_type", "config", "color", "is_chief",
+    allowed = ("name", "role", "adapter_type", "config", "color", "skin", "is_chief",
                "in_village", "sort_order", "status", "status_detail", "mail_pending")
     updates: dict = {}
     for key in allowed:
@@ -315,6 +328,8 @@ def update_agent(agent_id: str, fields: dict) -> dict:
             raise ConfigError("주민 이름을 비울 수 없어요.")
     if "config" in updates:
         updates["config"] = json.dumps(validate_config(updates["config"]), ensure_ascii=False)
+    if "skin" in updates:
+        updates["skin"] = clean_skin(updates["skin"])
     if has_boss_field:
         boss_id = boss_value or None
         if boss_id == agent_id:
@@ -569,6 +584,10 @@ def init_db(seed_if_empty: bool = True) -> bool:
     """테이블 생성. 주민이 하나도 없으면 config/agents.example.json으로 기본 주민을 채운다."""
     with get_conn() as conn:
         conn.executescript(SCHEMA)
+        # 예전 DB에는 skin 컬럼이 없으므로 자동으로 추가(마이그레이션)
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(agents)").fetchall()}
+        if "skin" not in cols:
+            conn.execute("ALTER TABLE agents ADD COLUMN skin TEXT NOT NULL DEFAULT ''")
     seeded = False
     if seed_if_empty and not list_agents():
         seed_file = Path(os.environ.get("VILLAGE_SEED_FILE") or (BASE_DIR / "config" / "agents.example.json"))

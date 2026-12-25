@@ -560,6 +560,111 @@ class TestBridgeSync(VillageTestCase):
         self.assertTrue(res["path"].startswith("to-claude/"))
 
 
+class TestSkinField(VillageTestCase):
+    def test_seed_skins_and_state(self):
+        st = self.client.get("/api/state").json()
+        agents = {a["id"]: a for a in st["agents"]}
+        expected = {
+            "pickle": "pickle", "claude-code": "s_08", "codex": "codex", "gemini": "gemini",
+            "meta-muse": "s_15", "naver-bird": "s_03", "adot": "s_01", "eumcube": "s_14", "toktalk": "s_10",
+        }
+        for aid, skin in expected.items():
+            self.assertEqual(agents[aid]["skin"], skin, aid)
+        for sid in ("pickle", "codex", "gemini", "s_01", "s_25"):
+            self.assertIn(sid, st["skins"])
+        pres = self.client.get("/api/presets").json()
+        self.assertIn("s_01", pres["skins"])
+        for p in pres["presets"]:
+            self.assertIn(p.get("skin"), pres["skins"], p.get("key"))
+
+    def test_skin_create_update_validate(self):
+        agent = self.create_agent(name="스킨 주민", skin="s_07")
+        self.assertEqual(agent["skin"], "s_07")
+        r = self.client.patch(f"/api/agents/{agent['id']}", json={"skin": "s_19"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["skin"], "s_19")
+        # 빈 값 → 자동 기본 매핑
+        r = self.client.patch(f"/api/agents/{agent['id']}", json={"skin": ""})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["skin"], "")
+        # 알 수 없는 스킨 거부
+        r = self.client.patch(f"/api/agents/{agent['id']}", json={"skin": "hacker"})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/api/agents", json={"name": "이상한 스킨", "adapter_type": "manual_handoff", "skin": "s_99"})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/api/agents", json={"name": "이상한 스킨2", "adapter_type": "manual_handoff", "skin": "../x"})
+        self.assertEqual(r.status_code, 400)
+        st = self.client.get("/api/state").json()
+        got = {a["id"]: a for a in st["agents"]}[agent["id"]]["skin"]
+        self.assertEqual(got, "")
+        # 프리셋 값으로 생성하면 스킨도 함께 저장
+        created = self.create_agent(name="베레모 주민", skin="s_15")
+        self.assertEqual(created["skin"], "s_15")
+
+    def test_skin_art_files_present(self):
+        art = ROOT / "web" / "art"
+        manifest = json.loads((art / "manifest.json").read_text(encoding="utf-8"))
+        ids = {s["id"] for s in manifest["skins"]}
+        for sid in ("pickle", "codex", "gemini", "s_01", "s_25"):
+            self.assertIn(sid, ids)
+        self.assertEqual(len([i for i in ids if i.startswith("s_")]), 25)
+        for sid in ("codex", "gemini", "s_01", "s_15", "s_25"):
+            for fr in ("idle", "walkA", "walkB", "work", "raise", "sleep", "cheer", "oops", "wave", "phone", "tea", "portrait"):
+                self.assertTrue((art / sid / f"{fr}.webp").is_file(), f"{sid}/{fr}.webp")
+            self.assertTrue((art / sid / "about.json").is_file())
+        for prop in ("tree", "flowers", "mailbox", "mailboxFlag", "letter", "sign", "crown", "sparkle"):
+            self.assertTrue((art / "props" / f"{prop}.webp").is_file())
+        lic = (art / "LICENSE-agent-village.txt").read_text(encoding="utf-8")
+        self.assertIn("MIT License", lic)
+        self.assertIn("Copyright (c) 2026 강C", lic)
+        notices = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+        self.assertIn("MIT License", notices)
+        self.assertIn("Copyright (c) 2026 강C", notices)
+        total = sum(f.stat().st_size for f in art.rglob("*") if f.is_file())
+        self.assertLess(total, 12 * 1024 * 1024)
+        # 정적 서빙: webp는 image/webp로, 매니페스트는 JSON으로 나와야 한다
+        r = self.client.get("/art/s_01/idle.webp")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.headers.get("content-type", "").startswith("image/webp"), r.headers.get("content-type"))
+        r = self.client.get("/art/manifest.json")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("skins", r.json())
+
+
+class TestSkinMigration(unittest.TestCase):
+    def test_old_db_gets_skin_column(self):
+        import sqlite3
+        tmp = tempfile.mkdtemp(prefix="village-mig-")
+        try:
+            old_db = os.path.join(tmp, "old.db")
+            conn = sqlite3.connect(old_db)
+            conn.execute(
+                "CREATE TABLE agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT '', "
+                "adapter_type TEXT NOT NULL DEFAULT 'manual_handoff', config TEXT NOT NULL DEFAULT '{}', "
+                "color TEXT NOT NULL DEFAULT '#6ee7b7', is_chief INTEGER NOT NULL DEFAULT 0, "
+                "in_village INTEGER NOT NULL DEFAULT 1, boss_id TEXT, status TEXT NOT NULL DEFAULT 'idle', "
+                "status_detail TEXT NOT NULL DEFAULT '', mail_pending INTEGER NOT NULL DEFAULT 0, "
+                "sort_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+            )
+            conn.commit()
+            conn.close()
+            prev = os.environ.get("VILLAGE_DB")
+            os.environ["VILLAGE_DB"] = old_db
+            try:
+                db.init_db(seed_if_empty=False)
+                created = db.create_agent({"name": "옛DB 주민", "adapter_type": "manual_handoff", "skin": "s_05"})
+                self.assertEqual(created["skin"], "s_05")
+                updated = db.update_agent(created["id"], {"skin": "s_06"})
+                self.assertEqual(updated["skin"], "s_06")
+            finally:
+                if prev is None:
+                    os.environ.pop("VILLAGE_DB", None)
+                else:
+                    os.environ["VILLAGE_DB"] = prev
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class TestFrontendSyntax(unittest.TestCase):
     def test_js_syntax_with_esprima(self):
         app_js = ROOT / "web" / "app.js"
