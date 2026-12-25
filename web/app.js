@@ -2930,13 +2930,15 @@
       }
       if (act === 'complete-task') {
         var taskId = btn.dataset.task;
-        var card = btn.closest('[data-task]');
-        var ta = card && card.querySelector ? card.querySelector('textarea[data-draft]') : null;
-        var result = ta ? ta.value.trim() : '';
+        var card = btn.closest('.handoff-card') || $('#drawer');
+        var ta = card && card.querySelector ? card.querySelector('textarea[data-draft="' + taskId + '"]') : null;
+        if (!ta && card && card.querySelector) ta = card.querySelector('textarea[data-draft]');
+        var result = (ta && ta.value ? ta.value : (state.drafts[taskId] || '')).trim();
         if (!result) { toast('결과를 붙여넣어 주세요.', true); return; }
+        btn.disabled = true;
         api('/api/tasks/' + encodeURIComponent(taskId) + '/complete', { method: 'POST', body: { result: result } })
           .then(function () { delete state.drafts[taskId]; toast('완료로 보고했어요'); refresh(); })
-          .catch(function (e) { toast(e.message, true); });
+          .catch(function (e) { btn.disabled = false; toast(e.message, true); });
         return;
       }
       if (act === 'cancel-task') { cancelTask(btn.dataset.task); return; }
