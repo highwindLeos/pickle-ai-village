@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <title>🏡 피클 AI 마을</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏡</text></svg>">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="hud">
+    <div class="brand">
+      <span class="brand-emoji" aria-hidden="true">🏡</span>
+      <span class="brand-name">피클 AI 마을</span>
+      <span class="sub">pickle-ai-village</span>
+    </div>
+    <div class="counts" aria-live="polite">
+      <span class="chip working" title="일하는 중인 주민">🟢 일하는 중 <b id="cnt-working">0</b></span>
+      <span class="chip needs" title="확인·수동 입력이 필요한 주민">🔴 확인 필요 <b id="cnt-needs">0</b></span>
+      <span class="chip idle" title="쉬는 중인 주민">⚪ 쉬는 중 <b id="cnt-idle">0</b></span>
+    </div>
+    <div class="hud-actions">
+      <button id="btn-sync" class="btn bridge-badge" type="button" title="우편함 지금 동기화">
+        📮 <span id="bridge-badge-text">우편함 …</span>
+      </button>
+      <button id="btn-add" class="btn primary" type="button">＋ 새 주민 추가</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="village-col">
+      <div class="stage" id="stage">
+        <canvas id="village" width="960" height="640" aria-label="피클 AI 마을 마을 화면"></canvas>
+        <div id="residents-layer" aria-label="마을 주민">
+          <span class="place-tag" style="left:50%;top:10.5%">🏤 마을 우체국 · 촌장 집</span>
+          <span class="place-tag" style="left:16.9%;top:22.5%">🏠 주민 집</span>
+          <span class="place-tag" style="left:83.1%;top:22.5%">🛠 작업장</span>
+          <span class="place-tag" style="left:84%;top:81%">🌿 연못</span>
+        </div>
+        <div id="outside-tray" class="outside-tray" aria-label="마을 밖 주민"></div>
+        <div class="legend">🟢 일하는 중 · 🔴 확인 필요 · ⚪ 쉬는 중 · 주민을 눌러 보세요</div>
+      </div>
+
+      <section class="panel tasks-panel">
+        <div class="panel-head">
+          <h2>📋 최근 작업</h2>
+          <span class="muted" id="tasks-count"></span>
+        </div>
+        <div id="task-list" class="task-list"></div>
+      </section>
+    </section>
+
+    <aside class="sidebar">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>📜 실시간 활동 로그</h2>
+          <span class="muted">최신순</span>
+        </div>
+        <div id="log-list" class="log-list"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>📮 우편함</h2>
+          <span class="muted" id="bridge-last-sync"></span>
+        </div>
+        <div id="bridge-status" class="bridge-status"></div>
+        <div id="mailbox-list" class="mailbox-list"></div>
+      </section>
+    </aside>
+  </main>
+
+  <!-- 주민 상세 패널 -->
+  <div id="drawer-backdrop" class="backdrop hidden"></div>
+  <aside id="drawer" class="drawer" aria-hidden="true" aria-label="주민 상세">
+    <div id="drawer-head" class="drawer-head"></div>
+    <div class="drawer-body">
+      <section id="drawer-info" class="d-section"></section>
+      <section id="drawer-active" class="d-section"></section>
+
+      <section class="d-section">
+        <h3>📨 지시 보내기</h3>
+        <form id="form-order" class="form" autocomplete="off">
+          <textarea id="order-text" rows="3" placeholder="이 주민에게 지시할 내용을 적어 주세요 (Ctrl+Enter로 보내기)"></textarea>
+          <div class="form-row">
+            <label class="grow">보내는 사람
+              <select id="order-from"></select>
+            </label>
+          </div>
+          <label class="check" id="order-cascade-wrap">
+            <input type="checkbox" id="order-cascade">
+            <span>부하 주민에게도 연쇄 전달 <span id="order-cascade-count" class="muted"></span></span>
+          </label>
+          <button type="submit" class="btn primary">지시 보내기</button>
+        </form>
+      </section>
+
+      <section class="d-section">
+        <h3>🤝 다른 주민에게 협업 요청</h3>
+        <form id="form-collab" class="form" autocomplete="off">
+          <label>받는 주민 <select id="collab-to"></select></label>
+          <textarea id="collab-text" rows="2" placeholder="예: 이 작업 결과를 검토해 주세요"></textarea>
+          <button type="submit" class="btn">협업 요청 보내기</button>
+        </form>
+      </section>
+
+      <section class="d-section">
+        <h3>🗂 활동 이력</h3>
+        <div id="drawer-history" class="history"></div>
+      </section>
+    </div>
+  </aside>
+
+  <!-- 새 주민 추가 / 편집 모달 -->
+  <div id="modal" class="modal hidden" aria-hidden="true">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-head">
+        <h2 id="modal-title">새 주민 추가</h2>
+        <button id="modal-close" class="icon-btn" type="button" aria-label="닫기">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="preset-section">
+          <p class="hint">프리셋을 고르면 설정이 자동으로 채워져요. 아래에서 자유롭게 고쳐도 돼요.</p>
+          <div id="preset-chips" class="chips"></div>
+        </div>
+        <form id="agent-form" class="form" autocomplete="off">
+          <div class="grid-2">
+            <label>이름 <input id="f-name" required maxlength="40" placeholder="예: 데이터 요원"></label>
+            <label>역할 <input id="f-role" maxlength="60" placeholder="예: 조사 담당"></label>
+          </div>
+          <div class="grid-2">
+            <label>대표 색 <input id="f-color" type="color" value="#6ee7b7"></label>
+            <label>상관 <select id="f-boss"></select></label>
+          </div>
+          <div class="grid-2">
+            <label class="check"><input id="f-chief" type="checkbox"> <span>촌장으로 지정</span></label>
+            <label class="check"><input id="f-invillage" type="checkbox" checked> <span>마을 안에 표시</span></label>
+          </div>
+          <label>어댑터 형식 <select id="f-adapter"></select></label>
+          <p id="f-adapter-desc" class="hint"></p>
+          <div id="cfg-fields" class="cfg-fields"></div>
+          <p id="f-note" class="hint"></p>
+          <div class="modal-actions">
+            <button type="button" id="modal-cancel" class="btn">취소</button>
+            <button type="submit" id="modal-save" class="btn primary">저장</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

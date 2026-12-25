@@ -1,0 +1,582 @@
+"""피클 AI 마을 — SQLite 저장소 (data/village.db)
+
+테이블: agents(주민) · tasks(지시/협업 작업) · messages(대화·로그) ·
+        mailbox_events(우편함 동기화 기록) · settings(설정)
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+DEFAULT_DB_PATH = BASE_DIR / "data" / "village.db"
+
+AGENT_STATUSES = ("idle", "working", "needs_input")
+TASK_STATUSES = ("queued", "working", "waiting_manual", "done", "failed", "cancelled")
+ACTIVE_TASK_STATUSES = ("queued", "working", "waiting_manual")
+
+# config 안에 비밀값을 직접 저장하지 못하게 막는다 (.env + env_var 만 허용)
+_SECRET_KEY_PATTERN = re.compile(r"(api[_-]?key|apikey|secret|passw|token|authorization|credential)", re.I)
+_SECRETISH_ALLOWED = {"env_var", "token_env", "max_tokens", "response_path"}
+
+
+class ConfigError(ValueError):
+    """설정 검증 오류 (API에서는 400으로 변환)."""
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def db_path() -> Path:
+    custom = os.environ.get("VILLAGE_DB")
+    return Path(custom).expanduser() if custom else DEFAULT_DB_PATH
+
+
+@contextmanager
+def get_conn():
+    path = db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=20)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS agents (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT '',
+    adapter_type TEXT NOT NULL DEFAULT 'manual_handoff',
+    config TEXT NOT NULL DEFAULT '{}',
+    color TEXT NOT NULL DEFAULT '#6ee7b7',
+    is_chief INTEGER NOT NULL DEFAULT 0,
+    in_village INTEGER NOT NULL DEFAULT 1,
+    boss_id TEXT,
+    status TEXT NOT NULL DEFAULT 'idle',
+    status_detail TEXT NOT NULL DEFAULT '',
+    mail_pending INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    instruction TEXT NOT NULL DEFAULT '',
+    from_agent_id TEXT,
+    from_name TEXT NOT NULL DEFAULT '',
+    to_agent_id TEXT,
+    to_name TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'queued',
+    result TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    parent_id TEXT,
+    cascade INTEGER NOT NULL DEFAULT 0,
+    meta TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id TEXT,
+    task_id TEXT,
+    kind TEXT NOT NULL DEFAULT 'log',
+    role TEXT NOT NULL DEFAULT 'system',
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mailbox_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    direction TEXT NOT NULL,
+    folder TEXT NOT NULL DEFAULT '',
+    filename TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL DEFAULT '',
+    from_name TEXT NOT NULL DEFAULT '',
+    to_name TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'new',
+    file_path TEXT NOT NULL DEFAULT '',
+    task_id TEXT,
+    agent_id TEXT,
+    meta TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    processed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_tasks_to ON tasks(to_agent_id, status);
+CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at);
+CREATE INDEX IF NOT EXISTS idx_messages_agent ON messages(agent_id);
+CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(created_at);
+CREATE INDEX IF NOT EXISTS idx_mailbox_path ON mailbox_events(folder, filename, direction);
+"""
+
+
+# ---------------------------------------------------------------- helpers
+
+def validate_config(config) -> dict:
+    """config dict 검증: 비밀값 직접 저장 금지."""
+    if config is None:
+        return {}
+    if not isinstance(config, dict):
+        raise ConfigError("config는 JSON 객체여야 합니다.")
+
+    def walk(obj):
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                kl = str(k).lower()
+                if kl not in _SECRETISH_ALLOWED and _SECRET_KEY_PATTERN.search(kl):
+                    if isinstance(v, str) and v.strip():
+                        raise ConfigError(
+                            f"'{k}'에 비밀값을 직접 넣을 수 없어요. .env에 환경변수로 넣고 env_var에 변수 이름만 적어 주세요."
+                        )
+                    if isinstance(v, (dict, list)) and v:
+                        raise ConfigError(
+                            f"'{k}'에 비밀값을 직접 넣을 수 없어요. .env에 환경변수로 넣고 env_var에 변수 이름만 적어 주세요."
+                        )
+                walk(v)
+        elif isinstance(obj, list):
+            for item in obj:
+                walk(item)
+
+    walk(config)
+    return config
+
+
+def _agent_row(row) -> dict:
+    d = dict(row)
+    try:
+        d["config"] = json.loads(d.get("config") or "{}")
+    except Exception:
+        d["config"] = {}
+    d["is_chief"] = bool(d.get("is_chief"))
+    d["in_village"] = bool(d.get("in_village"))
+    d["mail_pending"] = bool(d.get("mail_pending"))
+    return d
+
+
+def _task_row(row) -> dict:
+    d = dict(row)
+    try:
+        d["meta"] = json.loads(d.get("meta") or "{}")
+    except Exception:
+        d["meta"] = {}
+    d["cascade"] = bool(d.get("cascade"))
+    return d
+
+
+def _msg_row(row) -> dict:
+    return dict(row)
+
+
+def _event_row(row) -> dict:
+    d = dict(row)
+    try:
+        d["meta"] = json.loads(d.get("meta") or "{}")
+    except Exception:
+        d["meta"] = {}
+    return d
+
+
+# ---------------------------------------------------------------- agents
+
+def list_agents() -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM agents ORDER BY sort_order ASC, created_at ASC").fetchall()
+    return [_agent_row(r) for r in rows]
+
+
+def get_agent(agent_id: str) -> dict | None:
+    if not agent_id:
+        return None
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM agents WHERE id = ?", (agent_id,)).fetchone()
+    return _agent_row(row) if row else None
+
+
+def get_chief() -> dict | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM agents WHERE is_chief = 1 ORDER BY sort_order LIMIT 1").fetchone()
+        if row is None:
+            row = conn.execute("SELECT * FROM agents ORDER BY sort_order LIMIT 1").fetchone()
+    return _agent_row(row) if row else None
+
+
+def _would_cycle(agent_id: str, boss_id: str | None) -> bool:
+    """boss_id를 상관으로 두면 순환(자기 자신/부하가 상관)이 되는지 확인."""
+    seen = set()
+    cur = boss_id
+    guard = 0
+    while cur and guard < 64:
+        if cur == agent_id:
+            return True
+        if cur in seen:
+            return True
+        seen.add(cur)
+        a = get_agent(cur)
+        if not a:
+            break
+        cur = a.get("boss_id")
+        guard += 1
+    return False
+
+
+def create_agent(data: dict, *, internal: bool = False) -> dict:
+    name = (data.get("name") or "").strip()
+    if not name:
+        raise ConfigError("주민 이름을 입력해 주세요.")
+    adapter_type = (data.get("adapter_type") or "manual_handoff").strip()
+    config = validate_config(data.get("config") or {})
+    agent_id = (data.get("id") or "").strip() or "a_" + uuid.uuid4().hex[:8]
+    if not re.fullmatch(r"[A-Za-z0-9_\-가-힣]{1,48}", agent_id):
+        raise ConfigError("주민 id는 영문·숫자·-_·한글 48자 이내로 해 주세요.")
+    boss_id = data.get("boss_id") or None
+    if boss_id:
+        if boss_id == agent_id:
+            raise ConfigError("자기 자신을 상관으로 지정할 수 없어요.")
+        if not get_agent(boss_id):
+            raise ConfigError("상관으로 지정한 주민을 찾을 수 없어요.")
+    if data.get("is_chief") and boss_id:
+        boss_id = None  # 촌장은 최상위
+
+    now = now_iso()
+    with get_conn() as conn:
+        if agent_id and conn.execute("SELECT 1 FROM agents WHERE id = ?", (agent_id,)).fetchone():
+            raise ConfigError("같은 id의 주민이 이미 있어요.")
+        if data.get("is_chief"):
+            conn.execute("UPDATE agents SET is_chief = 0")
+        if data.get("sort_order") is None:
+            row = conn.execute("SELECT COALESCE(MAX(sort_order), -1) + 1 AS nxt FROM agents").fetchone()
+            sort_order = int(row["nxt"])
+        else:
+            sort_order = int(data["sort_order"])
+        conn.execute(
+            """INSERT INTO agents
+               (id, name, role, adapter_type, config, color, is_chief, in_village, boss_id,
+                status, status_detail, mail_pending, sort_order, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', '', 0, ?, ?, ?)""",
+            (
+                agent_id,
+                name,
+                (data.get("role") or "").strip(),
+                adapter_type,
+                json.dumps(config, ensure_ascii=False),
+                data.get("color") or "#6ee7b7",
+                1 if data.get("is_chief") else 0,
+                1 if data.get("in_village", True) else 0,
+                boss_id,
+                sort_order,
+                now,
+                now,
+            ),
+        )
+    return get_agent(agent_id)
+
+
+def update_agent(agent_id: str, fields: dict) -> dict:
+    agent = get_agent(agent_id)
+    if not agent:
+        raise ConfigError("주민을 찾을 수 없어요.")
+    fields = dict(fields)
+    has_boss_field = "boss_id" in fields
+    boss_value = fields.pop("boss_id", None)
+    allowed = ("name", "role", "adapter_type", "config", "color", "is_chief",
+               "in_village", "sort_order", "status", "status_detail", "mail_pending")
+    updates: dict = {}
+    for key in allowed:
+        if key in fields and fields[key] is not None:
+            updates[key] = fields[key]
+    if "name" in updates:
+        updates["name"] = str(updates["name"]).strip()
+        if not updates["name"]:
+            raise ConfigError("주민 이름을 비울 수 없어요.")
+    if "config" in updates:
+        updates["config"] = json.dumps(validate_config(updates["config"]), ensure_ascii=False)
+    if has_boss_field:
+        boss_id = boss_value or None
+        if boss_id == agent_id:
+            raise ConfigError("자기 자신을 상관으로 지정할 수 없어요.")
+        if boss_id and not get_agent(boss_id):
+            raise ConfigError("상관으로 지정한 주민을 찾을 수 없어요.")
+        if boss_id and _would_cycle(agent_id, boss_id):
+            raise ConfigError("부하를 상관으로 지정하면 조직도가 순환해요.")
+        updates["boss_id"] = boss_id
+    if updates.get("is_chief"):
+        updates["boss_id"] = None
+    for bool_key in ("is_chief", "in_village", "mail_pending"):
+        if bool_key in updates:
+            updates[bool_key] = 1 if updates[bool_key] else 0
+
+    now = now_iso()
+    with get_conn() as conn:
+        if updates.get("is_chief"):
+            conn.execute("UPDATE agents SET is_chief = 0 WHERE id != ?", (agent_id,))
+        sets = ", ".join(f"{k} = ?" for k in updates) + ", updated_at = ?"
+        conn.execute(f"UPDATE agents SET {sets} WHERE id = ?", (*updates.values(), now, agent_id))
+    return get_agent(agent_id)
+
+
+def delete_agent(agent_id: str) -> dict:
+    agent = get_agent(agent_id)
+    if not agent:
+        raise ConfigError("주민을 찾을 수 없어요.")
+    if agent["is_chief"]:
+        raise ConfigError("촌장은 삭제할 수 없어요. 다른 주민을 촌장으로 지정한 뒤 삭제해 주세요.")
+    chief = get_chief()
+    fallback = agent.get("boss_id") or (chief["id"] if chief and chief["id"] != agent_id else None)
+    with get_conn() as conn:
+        conn.execute("UPDATE agents SET boss_id = ? WHERE boss_id = ?", (fallback, agent_id))
+        conn.execute("DELETE FROM agents WHERE id = ?", (agent_id,))
+    return agent
+
+
+def set_agent_status(agent_id: str, status: str, detail: str | None = None, mail_pending: bool | None = None) -> None:
+    if status not in AGENT_STATUSES:
+        return
+    with get_conn() as conn:
+        if detail is None and mail_pending is None:
+            conn.execute("UPDATE agents SET status = ?, updated_at = ? WHERE id = ?", (status, now_iso(), agent_id))
+        else:
+            sets = ["status = ?", "updated_at = ?"]
+            vals: list = [status, now_iso()]
+            if detail is not None:
+                sets.append("status_detail = ?")
+                vals.append(detail)
+            if mail_pending is not None:
+                sets.append("mail_pending = ?")
+                vals.append(1 if mail_pending else 0)
+            vals.append(agent_id)
+            conn.execute(f"UPDATE agents SET {', '.join(sets)} WHERE id = ?", vals)
+
+
+def set_mail_pending(agent_id: str, pending: bool) -> None:
+    with get_conn() as conn:
+        conn.execute("UPDATE agents SET mail_pending = ?, updated_at = ? WHERE id = ?",
+                     (1 if pending else 0, now_iso(), agent_id))
+
+
+# ---------------------------------------------------------------- tasks
+
+def create_task(data: dict) -> dict:
+    task_id = "t_" + uuid.uuid4().hex[:10]
+    meta = data.get("meta") or {}
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT INTO tasks
+               (id, title, instruction, from_agent_id, from_name, to_agent_id, to_name,
+                status, result, error, parent_id, cascade, meta, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?)""",
+            (
+                task_id,
+                data["title"],
+                data.get("instruction") or "",
+                data.get("from_agent_id"),
+                data.get("from_name") or "",
+                data.get("to_agent_id"),
+                data.get("to_name") or "",
+                data.get("status") or "queued",
+                data.get("parent_id"),
+                1 if data.get("cascade") else 0,
+                json.dumps(meta, ensure_ascii=False),
+                now_iso(),
+            ),
+        )
+    return get_task(task_id)
+
+
+def get_task(task_id: str) -> dict | None:
+    if not task_id:
+        return None
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    return _task_row(row) if row else None
+
+
+def list_tasks(limit: int = 60, to_agent_id: str | None = None, status: str | None = None) -> list[dict]:
+    q = "SELECT * FROM tasks"
+    where, vals = [], []
+    if to_agent_id:
+        where.append("to_agent_id = ?")
+        vals.append(to_agent_id)
+    if status:
+        where.append("status = ?")
+        vals.append(status)
+    if where:
+        q += " WHERE " + " AND ".join(where)
+    q += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
+    vals.append(int(limit))
+    with get_conn() as conn:
+        rows = conn.execute(q, vals).fetchall()
+    return [_task_row(r) for r in rows]
+
+
+def active_tasks_for_agent(agent_id: str) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM tasks WHERE to_agent_id = ? AND status IN ('queued','working','waiting_manual') "
+            "ORDER BY created_at ASC",
+            (agent_id,),
+        ).fetchall()
+    return [_task_row(r) for r in rows]
+
+
+def waiting_bridge_tasks() -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM tasks WHERE status = 'waiting_manual' ORDER BY created_at ASC").fetchall()
+    out = [_task_row(r) for r in rows]
+    return [t for t in out if (t.get("meta") or {}).get("bridge_file")]
+
+
+def update_task(task_id: str, fields: dict) -> dict:
+    allowed = ("title", "status", "result", "error", "meta", "started_at", "finished_at", "cascade", "to_agent_id", "to_name")
+    updates = {}
+    for k in allowed:
+        if k in fields and fields[k] is not None:
+            updates[k] = fields[k]
+    if "meta" in updates:
+        updates["meta"] = json.dumps(updates["meta"], ensure_ascii=False)
+    if "cascade" in updates:
+        updates["cascade"] = 1 if updates["cascade"] else 0
+    if not updates:
+        return get_task(task_id)
+    sets = ", ".join(f"{k} = ?" for k in updates)
+    with get_conn() as conn:
+        conn.execute(f"UPDATE tasks SET {sets} WHERE id = ?", (*updates.values(), task_id))
+    return get_task(task_id)
+
+
+# ---------------------------------------------------------------- messages
+
+def add_message(agent_id: str | None, kind: str, content: str, task_id: str | None = None, role: str = "system") -> int:
+    with get_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO messages (agent_id, task_id, kind, role, content, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (agent_id, task_id, kind, role, (content or "")[:8000], now_iso()),
+        )
+        return int(cur.lastrowid)
+
+
+def list_messages(limit: int = 80, agent_id: str | None = None, task_id: str | None = None) -> list[dict]:
+    q = "SELECT * FROM messages"
+    where, vals = [], []
+    if agent_id:
+        where.append("agent_id = ?")
+        vals.append(agent_id)
+    if task_id:
+        where.append("task_id = ?")
+        vals.append(task_id)
+    if where:
+        q += " WHERE " + " AND ".join(where)
+    q += " ORDER BY id DESC LIMIT ?"
+    vals.append(int(limit))
+    with get_conn() as conn:
+        rows = conn.execute(q, vals).fetchall()
+    return [_msg_row(r) for r in rows]
+
+
+# ---------------------------------------------------------------- mailbox events
+
+def add_mailbox_event(direction: str, folder: str, filename: str, subject: str = "", from_name: str = "",
+                      to_name: str = "", status: str = "new", file_path: str = "", task_id: str | None = None,
+                      agent_id: str | None = None, meta: dict | None = None) -> int:
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO mailbox_events
+               (direction, folder, filename, subject, from_name, to_name, status, file_path, task_id, agent_id, meta, created_at, processed_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (direction, folder, filename, subject, from_name, to_name, status, file_path, task_id, agent_id,
+             json.dumps(meta or {}, ensure_ascii=False), now_iso(),
+             now_iso() if status in ("delivered", "sent", "archived") else None),
+        )
+        return int(cur.lastrowid)
+
+
+def mailbox_event_exists(direction: str, folder: str, filename: str) -> bool:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM mailbox_events WHERE direction = ? AND folder = ? AND filename = ? LIMIT 1",
+            (direction, folder, filename),
+        ).fetchone()
+    return row is not None
+
+
+def mailbox_event_by_path(file_path: str) -> dict | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM mailbox_events WHERE file_path = ? ORDER BY id DESC LIMIT 1", (file_path,)
+        ).fetchone()
+    return _event_row(row) if row else None
+
+
+def update_mailbox_event(event_id: int, **fields) -> None:
+    if not fields:
+        return
+    if "meta" in fields:
+        fields["meta"] = json.dumps(fields["meta"], ensure_ascii=False)
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    with get_conn() as conn:
+        conn.execute(f"UPDATE mailbox_events SET {sets} WHERE id = ?", (*fields.values(), event_id))
+
+
+def list_mailbox_events(limit: int = 40) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM mailbox_events ORDER BY id DESC LIMIT ?", (int(limit),)).fetchall()
+    return [_event_row(r) for r in rows]
+
+
+# ---------------------------------------------------------------- settings
+
+def get_setting(key: str, default: str = "") -> str:
+    with get_conn() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def set_setting(key: str, value: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+
+
+# ---------------------------------------------------------------- init / seed
+
+def init_db(seed_if_empty: bool = True) -> bool:
+    """테이블 생성. 주민이 하나도 없으면 config/agents.example.json으로 기본 주민을 채운다."""
+    with get_conn() as conn:
+        conn.executescript(SCHEMA)
+    seeded = False
+    if seed_if_empty and not list_agents():
+        seed_file = Path(os.environ.get("VILLAGE_SEED_FILE") or (BASE_DIR / "config" / "agents.example.json"))
+        if seed_file.exists():
+            data = json.loads(seed_file.read_text(encoding="utf-8"))
+            for i, raw in enumerate(data.get("agents", [])):
+                item = dict(raw)
+                item.setdefault("sort_order", i)
+                create_agent(item)
+                seeded = True
+    return seeded

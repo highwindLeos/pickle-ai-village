@@ -1,0 +1,160 @@
+{
+  "_comment": "피클 AI 마을 기본 주민 프리셋 (DB가 비어 있을 때 자동으로 채워집니다). 비밀값·API 키는 여기 쓰지 마세요.",
+  "agents": [
+    {
+      "id": "pickle",
+      "name": "피클 촌장",
+      "role": "마을 촌장 · 우편함 허브",
+      "adapter_type": "bridge",
+      "color": "#34d399",
+      "is_chief": true,
+      "in_village": true,
+      "sort_order": 0,
+      "config": {
+        "folder": "to-pickle",
+        "bridge_from": "village",
+        "bridge_to": "pickle",
+        "app_name": "Pickle"
+      }
+    },
+    {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "role": "개발 반장 (터미널 CLI)",
+      "adapter_type": "cli",
+      "color": "#f59e0b",
+      "boss_id": "pickle",
+      "sort_order": 1,
+      "config": {
+        "command": "claude",
+        "args": ["-p", "{prompt}"],
+        "cwd": "",
+        "timeout_s": 300,
+        "folder": "to-claude",
+        "bridge_id": "claude-code"
+      }
+    },
+    {
+      "id": "codex",
+      "name": "Codex",
+      "role": "개발 요원",
+      "adapter_type": "cli",
+      "color": "#60a5fa",
+      "boss_id": "claude-code",
+      "sort_order": 2,
+      "config": {
+        "command": "codex",
+        "args": ["exec", "{prompt}"],
+        "cwd": "",
+        "timeout_s": 300,
+        "bridge_id": "codex"
+      }
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini",
+      "role": "조사·리서치 요원",
+      "adapter_type": "cli",
+      "color": "#a78bfa",
+      "boss_id": "claude-code",
+      "sort_order": 3,
+      "config": {
+        "command": "gemini",
+        "args": ["-p", "{prompt}"],
+        "cwd": "",
+        "timeout_s": 300,
+        "folder": "to-gemini",
+        "bridge_id": "gemini"
+      }
+    },
+    {
+      "id": "meta-muse",
+      "name": "메타 뮤즈",
+      "role": "콘텐츠 반장 (Meta Muse API)",
+      "adapter_type": "openai_compat",
+      "color": "#f472b6",
+      "boss_id": "pickle",
+      "sort_order": 4,
+      "config": {
+        "base_url": "https://api.meta.ai/v1",
+        "model": "muse-wonder-1.0",
+        "env_var": "MODEL_API_KEY",
+        "temperature": 0.4,
+        "max_tokens": 1500,
+        "timeout_s": 90
+      }
+    },
+    {
+      "id": "naver-bird",
+      "name": "네이버 버드",
+      "role": "검색·일상 도우미 (수동 핸드오프)",
+      "adapter_type": "manual_handoff",
+      "color": "#22c55e",
+      "boss_id": "meta-muse",
+      "sort_order": 5,
+      "config": {
+        "app_name": "네이버 버드 (NAVER 앱)",
+        "app_url": "",
+        "steps": [
+          "NAVER 앱에서 '버드'를 열어요",
+          "아래 지시를 복사해 붙여넣고 실행해요",
+          "버드의 답변을 복사해 여기에 붙여넣고 제출해요"
+        ]
+      }
+    },
+    {
+      "id": "adot",
+      "name": "에이닷올",
+      "role": "모두의 AI · 생활 도우미 (SKT)",
+      "adapter_type": "manual_handoff",
+      "color": "#ef4444",
+      "boss_id": "meta-muse",
+      "sort_order": 6,
+      "config": {
+        "app_name": "모두의 AI · 에이닷올 (SKT)",
+        "app_url": "https://ai4all.go.kr/",
+        "steps": [
+          "ai4all.go.kr 접속 또는 휴대폰에서 '에이닷'을 열어요",
+          "아래 지시를 복사해 붙여넣고 작업을 부탁해요",
+          "결과를 복사해 여기에 붙여넣고 제출해요"
+        ]
+      }
+    },
+    {
+      "id": "eumcube",
+      "name": "이음큐브",
+      "role": "모두의 AI · 일정 도우미 (KT)",
+      "adapter_type": "manual_handoff",
+      "color": "#06b6d4",
+      "boss_id": "meta-muse",
+      "sort_order": 7,
+      "config": {
+        "app_name": "모두의 AI · 이음큐브 (KT)",
+        "app_url": "https://ai4all.go.kr/",
+        "steps": [
+          "ai4all.go.kr 접속 또는 KT 서비스에서 '이음큐브'를 열어요",
+          "아래 지시를 복사해 붙여넣고 작업을 부탁해요",
+          "결과를 복사해 여기에 붙여넣고 제출해요"
+        ]
+      }
+    },
+    {
+      "id": "toktalk",
+      "name": "톡톡박사",
+      "role": "모두의 AI · 상담 도우미 (카카오)",
+      "adapter_type": "manual_handoff",
+      "color": "#facc15",
+      "boss_id": "meta-muse",
+      "sort_order": 8,
+      "config": {
+        "app_name": "모두의 AI · 톡톡박사 (카카오)",
+        "app_url": "https://ai4all.go.kr/",
+        "steps": [
+          "카카오톡에서 '톡톡박사' 채널을 열어요 (또는 ai4all.go.kr)",
+          "아래 지시를 복사해 붙여넣고 물어봐요",
+          "답변을 복사해 여기에 붙여넣고 제출해요"
+        ]
+      }
+    }
+  ]
+}

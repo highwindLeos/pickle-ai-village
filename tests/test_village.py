@@ -1,0 +1,607 @@
+"""피클 AI 마을 — 자동 테스트 (unittest)
+
+실행:  python -m unittest discover -s tests -v
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+os.environ["VILLAGE_NO_BRIDGE_POLL"] = "1"
+os.environ.pop("BRIDGE_DIR", None)
+
+import db  # noqa: E402
+import server as server_mod  # noqa: E402
+from bridge_sync import BridgeSync, parse_frontmatter  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+
+# ---------------------------------------------------------------- 모의 HTTP 서버
+
+class MockHandler(BaseHTTPRequestHandler):
+    def log_message(self, *args):  # 조용히
+        pass
+
+    def _send(self, code: int, obj: dict):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        self._send(200, {"ok": True, "path": self.path})
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except Exception:
+            body = {}
+        if self.path.endswith("/chat/completions"):
+            messages = body.get("messages") or [{}]
+            last = str(messages[-1].get("content", ""))[:40]
+            self._send(200, {
+                "model": body.get("model", "mock"),
+                "choices": [{"message": {"role": "assistant", "content": "모의 응답입니다: " + last}}],
+                "usage": {"total_tokens": 12},
+            })
+        elif self.path == "/proxy":
+            self._send(200, {"result": "프록시 응답: " + str(body.get("q", ""))[:20] + " / " + str(body.get("title", ""))})
+        else:
+            self._send(404, {"error": "not found"})
+
+
+class VillageTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mock_server = ThreadingHTTPServer(("127.0.0.1", 0), MockHandler)
+        cls.mock_port = cls.mock_server.server_address[1]
+        cls.mock_thread = threading.Thread(target=cls.mock_server.serve_forever, daemon=True)
+        cls.mock_thread.start()
+        cls.mock_base = f"http://127.0.0.1:{cls.mock_port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.mock_server.shutdown()
+        cls.mock_server.server_close()
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="village-test-")
+        os.environ["VILLAGE_DB"] = os.path.join(self.tmp, "village.db")
+        os.environ["VILLAGE_SEED_FILE"] = str(ROOT / "config" / "agents.example.json")
+        os.environ.pop("BRIDGE_DIR", None)
+        os.environ["VILLAGE_NO_BRIDGE_POLL"] = "1"
+        server_mod.BRIDGE._override = None
+        db.init_db(seed_if_empty=True)
+        self._cm = TestClient(server_mod.app)
+        self.client = self._cm.__enter__()
+
+    def tearDown(self):
+        try:
+            self._cm.__exit__(None, None, None)
+        finally:
+            server_mod.BRIDGE._override = None
+            shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # -------------------------------------------------------- helpers
+    def wait_task(self, task_id, statuses=("done", "failed", "cancelled", "waiting_manual"), timeout=10.0):
+        deadline = time.time() + timeout
+        last = None
+        while time.time() < deadline:
+            r = self.client.get(f"/api/tasks/{task_id}")
+            self.assertEqual(r.status_code, 200)
+            last = r.json()
+            if last["status"] in statuses:
+                return last
+            time.sleep(0.05)
+        self.fail(f"작업 {task_id} 대기 시간 초과 (마지막 상태: {last and last['status']})")
+
+    def create_agent(self, **payload):
+        body = {"name": "테스트 주민", "role": "테스터", "adapter_type": "manual_handoff",
+                "config": {"app_name": "테스트 앱"}, "boss_id": "pickle"}
+        body.update(payload)
+        r = self.client.post("/api/agents", json=body)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def send_task(self, to_agent_id, instruction="테스트 지시", **extra):
+        body = {"instruction": instruction, "to_agent_id": to_agent_id}
+        body.update(extra)
+        r = self.client.post("/api/tasks", json=body)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()["task"]
+
+
+# ================================================================ 테스트
+
+class TestSeedAndState(VillageTestCase):
+    def test_health_and_seed(self):
+        h = self.client.get("/api/health").json()
+        self.assertTrue(h["ok"])
+        self.assertEqual(h["name"], "pickle-ai-village")
+        self.assertFalse(h["bridge_enabled"])
+
+        st = self.client.get("/api/state").json()
+        self.assertEqual(len(st["agents"]), 9)
+        self.assertEqual(st["chief_id"], "pickle")
+        self.assertEqual(st["stats"]["idle"], 9)
+        self.assertEqual(len(st["adapter_types"]), 5)
+        names = [a["name"] for a in st["agents"]]
+        for expected in ("피클 촌장", "Claude Code", "Codex", "Gemini", "메타 뮤즈", "네이버 버드", "에이닷올", "이음큐브", "톡톡박사"):
+            self.assertIn(expected, names)
+        agents = {a["id"]: a for a in st["agents"]}
+        self.assertTrue(agents["pickle"]["is_chief"])
+        self.assertEqual(agents["codex"]["boss_id"], "claude-code")
+        self.assertEqual(agents["gemini"]["boss_id"], "claude-code")
+        self.assertEqual(agents["meta-muse"]["boss_id"], "pickle")
+        self.assertEqual(agents["naver-bird"]["boss_id"], "meta-muse")
+        self.assertEqual(agents["meta-muse"]["config"]["base_url"], "https://api.meta.ai/v1")
+        self.assertEqual(agents["meta-muse"]["config"]["env_var"], "MODEL_API_KEY")
+        self.assertEqual(agents["naver-bird"]["adapter_type"], "manual_handoff")
+        self.assertEqual(agents["pickle"]["adapter_type"], "bridge")
+        self.assertEqual(agents["pickle"]["config"]["folder"], "to-pickle")
+
+    def test_presets_endpoint(self):
+        presets = self.client.get("/api/presets").json()
+        keys = [p["key"] for p in presets["presets"]]
+        for k in ("meta-muse", "claude-code", "codex", "gemini", "naver-bird", "naver-bird-proxy", "adot", "eumcube", "toktalk", "pickle-chief"):
+            self.assertIn(k, keys)
+
+    def test_events_route_registered(self):
+        paths = [getattr(r, "path", "") for r in server_mod.app.routes]
+        self.assertIn("/api/events", paths)
+
+
+class TestAgentCrud(VillageTestCase):
+    def test_create_update_delete_and_boss(self):
+        agent = self.create_agent(name="새 요원", role="분석가", color="#123456")
+        aid = agent["id"]
+        self.assertTrue(aid.startswith("a_"))
+        self.assertEqual(agent["boss_id"], "pickle")
+
+        # 편집
+        r = self.client.patch(f"/api/agents/{aid}", json={"role": "수석 분석가", "color": "#abcdef"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["role"], "수석 분석가")
+        self.assertEqual(r.json()["color"], "#abcdef")
+
+        # 상관 변경 → codex
+        r = self.client.patch(f"/api/agents/{aid}", json={"boss_id": "codex"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["boss_id"], "codex")
+
+        # 순환 차단: codex의 상관을 새 요원으로
+        r = self.client.patch("/api/agents/codex", json={"boss_id": aid})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("순환", r.json()["detail"])
+
+        # 자기 자신 상관 금지
+        r = self.client.patch(f"/api/agents/{aid}", json={"boss_id": aid})
+        self.assertEqual(r.status_code, 400)
+
+        # 상관 없음으로 되돌리기
+        r = self.client.patch(f"/api/agents/{aid}", json={"boss_id": None})
+        self.assertEqual(r.status_code, 200)
+        self.assertIsNone(r.json()["boss_id"])
+
+        # 촌장 삭제 보호
+        r = self.client.delete("/api/agents/pickle")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("촌장", r.json()["detail"])
+
+        # 삭제
+        r = self.client.delete(f"/api/agents/{aid}")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.client.get(f"/api/agents/{aid}").status_code, 404)
+
+    def test_chief_transfer(self):
+        r = self.client.patch("/api/agents/meta-muse", json={"is_chief": True})
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()["is_chief"])
+        self.assertIsNone(r.json()["boss_id"])
+        old = self.client.get("/api/agents/pickle").json()["agent"]
+        self.assertFalse(old["is_chief"])
+
+    def test_config_secret_rejected(self):
+        r = self.client.post("/api/agents", json={
+            "name": "위험한 주민", "adapter_type": "openai_compat",
+            "config": {"base_url": "https://example.com/v1", "model": "x", "api_key": "sk-live-123456"},
+        })
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("비밀값", r.json()["detail"])
+
+        r = self.client.post("/api/agents", json={
+            "name": "안전한 주민", "adapter_type": "openai_compat",
+            "config": {"base_url": "https://example.com/v1", "model": "x", "env_var": "MODEL_API_KEY", "max_tokens": 100},
+        })
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def test_unknown_adapter_rejected(self):
+        r = self.client.post("/api/agents", json={"name": "이상", "adapter_type": "magic"})
+        self.assertEqual(r.status_code, 400)
+
+
+class TestManualHandoff(VillageTestCase):
+    def test_handoff_flow_and_report(self):
+        task = self.send_task("naver-bird", "오늘 날씨를 확인하고 옷차림을 추천해 주세요")
+        self.assertEqual(task["status"], "queued")
+        t = self.wait_task(task["id"], statuses=("waiting_manual", "failed"))
+        self.assertEqual(t["status"], "waiting_manual", t.get("error"))
+        self.assertEqual(t["meta"].get("app_name"), "네이버 버드 (NAVER 앱)")
+        self.assertIn("오늘 날씨", t["meta"].get("handoff_prompt", ""))
+        self.assertIn("수동 핸드오프", t["result"])
+
+        st = self.client.get("/api/state").json()
+        bird = {a["id"]: a for a in st["agents"]}["naver-bird"]
+        self.assertEqual(bird["status"], "needs_input")
+        self.assertEqual(st["stats"]["needs_input"], 1)
+
+        # 결과 제출
+        r = self.client.post(f"/api/tasks/{task['id']}/complete", json={"result": "오늘은 맑고 춥습니다. 패딩을 입으세요."})
+        self.assertEqual(r.status_code, 200)
+        done = r.json()
+        self.assertEqual(done["status"], "done")
+        self.assertIn("패딩", done["result"])
+
+        st = self.client.get("/api/state").json()
+        agents = {a["id"]: a for a in st["agents"]}
+        self.assertEqual(agents["naver-bird"]["status"], "idle")
+        reports = [m for m in st["messages"] if m["kind"] == "report"]
+        report_agents = {m["agent_id"] for m in reports}
+        self.assertIn("pickle", report_agents)       # 촌장에게 보고
+        self.assertIn("meta-muse", report_agents)    # 상관에게 보고
+        self.assertTrue(any("네이버 버드" in m["content"] for m in reports))
+
+        # 이미 완료된 작업을 다시 완료해도 오류 없음
+        r = self.client.post(f"/api/tasks/{task['id']}/complete", json={"result": "다시"})
+        self.assertEqual(r.status_code, 200)
+
+    def test_complete_and_cancel_validation(self):
+        r = self.client.post("/api/tasks", json={"instruction": "   ", "to_agent_id": "naver-bird"})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/api/tasks", json={"instruction": "x", "to_agent_id": "nobody"})
+        self.assertEqual(r.status_code, 400)
+
+        task = self.send_task("naver-bird", "취소 테스트")
+        self.wait_task(task["id"], statuses=("waiting_manual",))
+        r = self.client.post(f"/api/tasks/{task['id']}/cancel")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["status"], "cancelled")
+        r = self.client.post(f"/api/tasks/{task['id']}/complete", json={"result": "늦음"})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post(f"/api/tasks/{task['id']}/cancel")
+        self.assertEqual(r.status_code, 400)
+
+    def test_delegation_and_cascade(self):
+        # 주민 → 주민 위임
+        t = self.send_task("gemini", "자료 조사 부탁", from_agent_id="claude-code")
+        self.assertEqual(t["from_agent_id"], "claude-code")
+        self.assertEqual(t["from_name"], "Claude Code")
+        self.wait_task(t["id"], statuses=("waiting_manual", "failed"))
+
+        # 상관 → 부하 연쇄 전달 (메타 뮤즈 + 부하 4명)
+        r = self.client.post("/api/tasks", json={"instruction": "주간 콘텐츠 점검", "to_agent_id": "meta-muse", "cascade": True})
+        self.assertEqual(r.status_code, 200)
+        created = r.json()["tasks"]
+        targets = {c["to_agent_id"] for c in created}
+        self.assertEqual(targets, {"meta-muse", "naver-bird", "adot", "eumcube", "toktalk"})
+        root = created[0]
+        children = created[1:]
+        for c in children:
+            self.assertEqual(c["parent_id"], root["id"])
+            self.assertEqual(c["from_agent_id"], "meta-muse")
+            self.assertTrue(c["title"].startswith("↳"))
+            self.wait_task(c["id"], statuses=("waiting_manual", "failed"))
+        self.wait_task(root["id"], statuses=("waiting_manual", "failed"))
+
+
+class TestApiAdapters(VillageTestCase):
+    def test_openai_compat_mock(self):
+        agent = self.create_agent(
+            name="모의 API 주민", adapter_type="openai_compat",
+            config={"base_url": self.mock_base + "/v1", "model": "mock-1", "env_var": "", "timeout_s": 10},
+        )
+        diag = self.client.post(f"/api/agents/{agent['id']}/test").json()
+        self.assertTrue(diag["ok"], diag)
+
+        task = self.send_task(agent["id"], "모의 API야 안녕")
+        t = self.wait_task(task["id"], statuses=("done", "failed"))
+        self.assertEqual(t["status"], "done", t.get("error"))
+        self.assertIn("모의 응답입니다", t["result"])
+        self.assertIn("[피클 AI 마을 지시]", t["result"])  # 프롬프트가 API까지 전달됨
+        self.assertEqual(t["meta"].get("usage", {}).get("total_tokens"), 12)
+
+    def test_openai_compat_missing_key(self):
+        env_name = "VILLAGE_TEST_MISSING_KEY_ZZZ"
+        os.environ.pop(env_name, None)
+        agent = self.create_agent(
+            name="키 없는 주민", adapter_type="openai_compat",
+            config={"base_url": self.mock_base + "/v1", "model": "mock-1", "env_var": env_name, "timeout_s": 10},
+        )
+        diag = self.client.post(f"/api/agents/{agent['id']}/test").json()
+        self.assertFalse(diag["ok"])
+        self.assertTrue(any(env_name in c["name"] or env_name in c["detail"] for c in diag["checks"]))
+
+        task = self.send_task(agent["id"], "키 없이 호출")
+        t = self.wait_task(task["id"], statuses=("done", "failed"))
+        self.assertEqual(t["status"], "failed")
+        self.assertIn(env_name, t["error"])
+
+    def test_openai_compat_key_never_leaks(self):
+        env_name = "VILLAGE_TEST_KEY_ABC"
+        secret = "sk-super-secret-value-98765"
+        os.environ[env_name] = secret
+        try:
+            agent = self.create_agent(
+                name="키 있는 주민", adapter_type="openai_compat",
+                config={"base_url": self.mock_base + "/v1", "model": "mock-1", "env_var": env_name, "timeout_s": 10},
+            )
+            diag = self.client.post(f"/api/agents/{agent['id']}/test").json()
+            self.assertTrue(diag["ok"], diag)
+            self.assertNotIn(secret, json.dumps(diag))
+
+            task = self.send_task(agent["id"], "키 사용 호출")
+            t = self.wait_task(task["id"], statuses=("done", "failed"))
+            self.assertEqual(t["status"], "done")
+            st = self.client.get("/api/state").text
+            self.assertNotIn(secret, st)
+            self.assertNotIn(secret, json.dumps(t))
+        finally:
+            os.environ.pop(env_name, None)
+
+    def test_http_proxy_mock(self):
+        agent = self.create_agent(
+            name="프록시 주민", adapter_type="http_proxy",
+            config={
+                "url": self.mock_base + "/proxy", "method": "POST",
+                "body_template": {"q": "{prompt}", "title": "{title}", "agent": "{agent}"},
+                "response_path": "result", "timeout_s": 10, "env_var": "",
+            },
+        )
+        diag = self.client.post(f"/api/agents/{agent['id']}/test").json()
+        self.assertTrue(diag["ok"], diag)
+
+        task = self.send_task(agent["id"], "프록시야 안녕", title="프록시 테스트")
+        t = self.wait_task(task["id"], statuses=("done", "failed"))
+        self.assertEqual(t["status"], "done", t.get("error"))
+        self.assertIn("프록시 응답", t["result"])
+        self.assertIn("프록시 테스트", t["result"])
+
+    def test_http_proxy_bad_response_path(self):
+        agent = self.create_agent(
+            name="경로 틀린 주민", adapter_type="http_proxy",
+            config={"url": self.mock_base + "/proxy", "method": "POST", "body_template": {"q": "{prompt}"},
+                    "response_path": "no.such.path", "timeout_s": 10, "env_var": ""},
+        )
+        task = self.send_task(agent["id"], "x")
+        t = self.wait_task(task["id"], statuses=("done", "failed"))
+        self.assertEqual(t["status"], "failed")
+        self.assertIn("no.such.path", t["error"])
+
+
+class TestCliAdapter(VillageTestCase):
+    def test_missing_command(self):
+        agent = self.create_agent(
+            name="없는 CLI", adapter_type="cli",
+            config={"command": "village-no-such-cli-xyz", "args": ["-p", "{prompt}"], "timeout_s": 5},
+        )
+        diag = self.client.post(f"/api/agents/{agent['id']}/test").json()
+        self.assertFalse(diag["ok"])
+        task = self.send_task(agent["id"], "안녕")
+        t = self.wait_task(task["id"], statuses=("done", "failed"))
+        self.assertEqual(t["status"], "failed")
+        self.assertIn("찾을 수 없어요", t["error"])
+
+    def test_real_subprocess_echo(self):
+        if os.name == "nt":
+            command, args = "cmd", ["/c", "echo", "{prompt}"]
+        else:
+            command, args = "/bin/echo", ["-p", "{prompt}"]
+        agent = self.create_agent(
+            name="에코 CLI", adapter_type="cli",
+            config={"command": command, "args": args, "timeout_s": 5},
+        )
+        diag = self.client.post(f"/api/agents/{agent['id']}/test").json()
+        self.assertTrue(diag["ok"], diag)
+        task = self.send_task(agent["id"], "CLI 테스트 문장")
+        t = self.wait_task(task["id"], statuses=("done", "failed"))
+        self.assertEqual(t["status"], "done", t.get("error"))
+        self.assertIn("CLI 테스트 문장", t["result"])
+        self.assertEqual(t["meta"].get("returncode"), 0)
+
+    @unittest.skipIf(os.name == "nt", "POSIX sleep 기반 취소 테스트")
+    def test_cli_cancel(self):
+        agent = self.create_agent(
+            name="잠자는 CLI", adapter_type="cli",
+            config={"command": "/bin/sleep", "args": ["20"], "timeout_s": 30},
+        )
+        task = self.send_task(agent["id"], "오래 걸리는 작업")
+        t = self.wait_task(task["id"], statuses=("working", "done", "failed"), timeout=5)
+        self.assertEqual(t["status"], "working")
+        r = self.client.post(f"/api/tasks/{task['id']}/cancel")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["status"], "cancelled")
+        time.sleep(0.4)
+        t2 = self.client.get(f"/api/tasks/{task['id']}").json()
+        self.assertEqual(t2["status"], "cancelled")
+        st = self.client.get("/api/state").json()
+        agents = {a["id"]: a for a in st["agents"]}
+        self.assertEqual(agents[agent["id"]]["status"], "idle")
+
+
+class TestBridgeSync(VillageTestCase):
+    def setUp(self):
+        super().setUp()
+        self.bridge_dir = Path(self.tmp) / "bridge"
+        for sub in ("to-pickle", "to-claude", "to-gemini", "archive"):
+            (self.bridge_dir / sub).mkdir(parents=True)
+        (self.bridge_dir / "to-claude" / ".gitkeep").write_text("", encoding="utf-8")
+        server_mod.BRIDGE._override = self.bridge_dir
+
+    def test_bridge_disabled_status(self):
+        server_mod.BRIDGE._override = None
+        r = self.client.get("/api/bridge/status").json()
+        self.assertFalse(r["bridge"]["enabled"])
+        r = self.client.post("/api/bridge/sync").json()
+        self.assertFalse(r["result"]["enabled"])
+        task = self.send_task("pickle", "우편함 꺼진 상태 테스트")
+        t = self.wait_task(task["id"], statuses=("done", "failed"))
+        self.assertEqual(t["status"], "failed")
+        self.assertIn("BRIDGE_DIR", t["error"])
+
+    def test_send_reply_and_archive(self):
+        st = self.client.get("/api/bridge/status").json()
+        self.assertTrue(st["bridge"]["enabled"])
+        self.assertIn("to-claude", st["bridge"]["folders"])
+
+        # 1) 촌장(bridge 어댑터)에게 지시 → to-pickle/에 편지
+        task = self.send_task("pickle", "주말 나들이 후보를 조사해 주세요", title="주말 나들이 조사")
+        t = self.wait_task(task["id"], statuses=("waiting_manual", "failed"))
+        self.assertEqual(t["status"], "waiting_manual", t.get("error"))
+        rel = t["meta"].get("bridge_file")
+        self.assertTrue(rel.startswith("to-pickle/"), rel)
+        letter = (self.bridge_dir / rel)
+        self.assertTrue(letter.is_file())
+        text = letter.read_text(encoding="utf-8")
+        self.assertIn("from: village", text)
+        self.assertIn("to: pickle", text)
+        self.assertIn("subject: 주말 나들이 조사", text)
+        self.assertIn("주말 나들이 후보를 조사해 주세요", text)
+
+        events = self.client.get("/api/state").json()["mailbox_events"]
+        self.assertTrue(any(e["direction"] == "out" and e["file_path"] == rel for e in events))
+
+        # 2) 다시 동기화해도 우리가 보낸 편지는 새 편지로 잡히지 않는다
+        sync1 = self.client.post("/api/bridge/sync").json()
+        self.assertEqual(sync1["result"]["new"], [])
+        self.assertEqual(self.client.get(f"/api/tasks/{task['id']}").json()["status"], "waiting_manual")
+
+        # 3) 답장(reply_to) 도착 → 자동 완료
+        reply_name = "20261225T210000-pickle-reply.md"
+        (self.bridge_dir / "to-claude" / reply_name).write_text(
+            "---\nid: 20261225T210000-pickle\nfrom: pickle\nto: claude-code\nsubject: 조사 완료\n"
+            f"reply_to: {rel}\n---\n\n남양주 물의정원과 양평 두물머리를 추천합니다.\n",
+            encoding="utf-8",
+        )
+        sync2 = self.client.post("/api/bridge/sync").json()
+        self.assertIn("to-claude/" + reply_name, sync2["result"]["new"])
+        self.assertIn(task["id"], sync2["result"]["replies"])
+        done = self.client.get(f"/api/tasks/{task['id']}").json()
+        self.assertEqual(done["status"], "done")
+        self.assertIn("물의정원", done["result"])
+
+        # 4) 받는 주민에게 편지 도착 → needs_input + mail_in 기록 → 보관하면 idle
+        incoming = "20261225T211500-pickle-hello.md"
+        (self.bridge_dir / "to-claude" / incoming).write_text(
+            "---\nid: 20261225T211500-pickle\nfrom: pickle\nto: claude-code\nsubject: 저장소 점검 부탁\n---\n\nREADME 오타를 확인해 주세요.\n",
+            encoding="utf-8",
+        )
+        sync3 = self.client.post("/api/bridge/sync").json()
+        self.assertIn("to-claude/" + incoming, sync3["result"]["new"])
+        st = self.client.get("/api/state").json()
+        agents = {a["id"]: a for a in st["agents"]}
+        self.assertEqual(agents["claude-code"]["status"], "needs_input")
+        self.assertTrue(agents["claude-code"]["mail_pending"])
+        self.assertTrue(any(m["kind"] == "mail_in" and m["agent_id"] == "claude-code" for m in st["messages"]))
+
+        # 중복 동기화는 건너뜀
+        sync4 = self.client.post("/api/bridge/sync").json()
+        self.assertEqual(sync4["result"]["new"], [])
+
+        # 5) 보관 → archive/로 이동 + 주민 상태 복귀
+        r = self.client.post("/api/bridge/archive", json={"file_path": "to-claude/" + incoming})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertFalse((self.bridge_dir / "to-claude" / incoming).exists())
+        self.assertTrue((self.bridge_dir / "archive" / incoming).exists())
+        st = self.client.get("/api/state").json()
+        agents = {a["id"]: a for a in st["agents"]}
+        self.assertEqual(agents["claude-code"]["status"], "idle")
+        self.assertFalse(agents["claude-code"]["mail_pending"])
+        self.assertTrue(any(e["status"] == "archived" for e in st["mailbox_events"]))
+
+    def test_archive_path_traversal_rejected(self):
+        r = self.client.post("/api/bridge/archive", json={"file_path": "../village.db"})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/api/bridge/archive", json={"file_path": "/etc/passwd"})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/api/bridge/archive", json={"file_path": "to-claude/../../x.md"})
+        self.assertEqual(r.status_code, 400)
+
+    def test_bridge_unit_parse_and_guard(self):
+        b = BridgeSync(self.bridge_dir)
+        meta, body = parse_frontmatter(
+            "---\nid: abc\nfrom: pickle\nto: claude-code\nsubject: 제목\nreply_to: to-pickle/x.md\n---\n\n본문입니다\n")
+        self.assertEqual(meta["from"], "pickle")
+        self.assertEqual(meta["reply_to"], "to-pickle/x.md")
+        self.assertEqual(body, "본문입니다")
+        self.assertFalse(b.valid_folder("archive"))
+        self.assertFalse(b.valid_folder("../to-claude"))
+        self.assertFalse(b.valid_folder("to-claude/../x"))
+        self.assertTrue(b.valid_folder("to-claude"))
+        res = b.send_letter("to-claude", "pickle", "claude-code", "같은 제목", "본문")
+        res2 = b.send_letter("to-claude", "pickle", "claude-code", "같은 제목", "본문")
+        self.assertTrue(res["ok"] and res2["ok"])
+        self.assertNotEqual(res["filename"], res2["filename"])  # 이름 충돌 회피
+        self.assertTrue(res["path"].startswith("to-claude/"))
+
+
+class TestFrontendSyntax(unittest.TestCase):
+    def test_js_syntax_with_esprima(self):
+        app_js = ROOT / "web" / "app.js"
+        self.assertTrue(app_js.is_file())
+        src = app_js.read_text(encoding="utf-8")
+        self.assertGreater(len(src), 5000)
+        try:
+            import esprima  # type: ignore
+        except Exception:
+            self.skipTest("esprima 미설치 — JS 문법 검사 생략")
+        esprima.parseScript(src)
+        self.assertIn("requestAnimationFrame", src)
+        self.assertIn("EventSource", src)
+
+    def test_static_files_present(self):
+        for name in ("index.html", "style.css", "app.js"):
+            p = ROOT / "web" / name
+            self.assertTrue(p.is_file(), name)
+            self.assertGreater(p.stat().st_size, 500)
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        for needle in ('id="village"', 'id="residents-layer"', 'id="drawer"', 'id="modal"', '/style.css', '/app.js', '새 주민 추가'):
+            self.assertIn(needle, html)
+
+    def test_readme_and_env_example(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for needle in ("pickle-claude-bridge", "BRIDGE_DIR", "Meta Muse", "Naver Bird", "모두의 AI", "install.bat", "start.bat", "owner/your-bridge-repo"):
+            self.assertIn(needle, readme)
+        env = (ROOT / ".env.example").read_text(encoding="utf-8")
+        self.assertIn("BRIDGE_DIR=", env)
+        self.assertNotIn("sk-", env)
+        gi = (ROOT / ".gitignore").read_text(encoding="utf-8")
+        for needle in (".env", "data/", ".venv/", "__pycache__/", "*.db"):
+            self.assertIn(needle, gi)
+
+    def test_example_config_seeds(self):
+        data = json.loads((ROOT / "config" / "agents.example.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(data["agents"]), 9)
+        ids = {a["id"] for a in data["agents"]}
+        for a in data["agents"]:
+            if a.get("boss_id"):
+                self.assertIn(a["boss_id"], ids)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
