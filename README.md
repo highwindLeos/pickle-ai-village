@@ -13,6 +13,7 @@
 - 기본 포트 `127.0.0.1:8792` (에이전트빌리지 기본 8791과 충돌 방지, `.env`로 변경)
 - Windows 우선 지원 + macOS/Linux 호환 · 같은 와이파이의 폰에서도 열 수 있음
 - **전용 앱 아이콘 · 바탕 화면 바로가기** — 피클 촌장(`s_03`) 얼굴로 만든 둥근 배지 아이콘(`web/art/app-icon.ico` · `app-icon-192.png` · `app-icon-512.png`)으로 Windows 바탕 화면 아이콘(`Pickle AI Village`)과 Android Chrome · Samsung Internet 홈 화면 아이콘까지 지원
+- **터미널 창 없는 숨김 실행 + 앱 창** — 바탕 화면 아이콘은 `wscript.exe launch.vbs` 로 서버를 콘솔 창 없이(`pythonw.exe`, 창 스타일 0) 띄우고, Edge/Chrome **앱 모드 창**(`--app=`, 주소창·탭 없음, 작업 표시줄·제목 표시줄에 피클 AI 마을 아이콘)으로 엽니다
 - **화면에서 바로 종료** — 상단 `⏻ 종료` 버튼 → 확인 모달 → 서버 종료(`POST /api/shutdown`), 또는 `.\stop.bat` 으로 깔끔하게 종료
 
 ---
@@ -43,7 +44,7 @@
    ```powershell
    .\create_shortcut.bat
    ```
-   → 바탕 화면에 **Pickle AI Village** 아이콘이 생깁니다. 두 번 누르면 서버가 꺼져 있을 때는 최소화된 창으로 시작하고 브라우저를 열며, 이미 켜져 있으면 브라우저만 엽니다(`launch.bat`, `.env`의 `HOST`·`PORT` 사용). 끄기는 화면 상단의 `⏻ 종료` 버튼 또는 `.\stop.bat`.
+   → 바탕 화면에 **Pickle AI Village** 아이콘이 생깁니다. 두 번 누르면 서버가 꺼져 있을 때는 **cmd·PowerShell·파이썬 콘솔 창 없이** 조용히 시작해 앱 창(Edge/Chrome 앱 모드, 아이콘은 피클 AI 마을)으로 열고, 이미 켜져 있으면 앱 창만 엽니다(`launch.vbs`, `.env`의 `HOST`·`PORT` 사용). 끄기는 화면 상단의 `⏻ 종료` 버튼 또는 `.\stop.bat`. (`git pull` 로 업데이트했으면 `create_shortcut.bat` 을 한 번 다시 실행하세요)
 
 ### macOS / Linux
 
@@ -72,8 +73,11 @@ cd pickle-ai-village
 ### 바탕 화면 · 모바일 홈 화면 아이콘과 종료
 
 **Windows 바탕 화면 아이콘**
-- `.\create_shortcut.bat` 를 한 번 실행하면 바탕 화면에 **Pickle AI Village** 바로가기(`Pickle AI Village.lnk`)가 생깁니다. 대상은 `launch.bat`, 아이콘은 `web\art\app-icon.ico` 입니다.
-- `launch.bat` 은 `.env`의 `HOST`·`PORT`(기본 `127.0.0.1:8792`)를 읽어, 서버가 이미 켜져 있으면 브라우저만 열고 꺼져 있으면 `start.bat` 을 최소화 창으로 실행합니다. (첫 실행이라 `.venv`가 없으면 `install.bat` 이 먼저 실행됩니다)
+- `.\create_shortcut.bat` 를 한 번 실행하면 바탕 화면에 **Pickle AI Village** 바로가기(`Pickle AI Village.lnk`)가 생깁니다. 대상은 `wscript.exe`, 인자는 `"<저장소>\launch.vbs"`, 아이콘은 `web\art\app-icon.ico` 입니다.
+- `launch.vbs` 는 `.env`의 `HOST`·`PORT`(기본 `127.0.0.1:8792`, `HOST=0.0.0.0`이면 `127.0.0.1` 로 접속)를 읽어 `/api/health` 로 서버 상태를 확인하고, 꺼져 있으면 `.venv\Scripts\pythonw.exe server.py` 를 **창 스타일 0(완전 숨김)** 으로 실행합니다(`pythonw.exe` 가 없으면 `.venv\Scripts\python.exe` 를 숨김 창으로 실행하며 출력은 `data\server.log` 로 append). 콘솔이 없는 실행에서는 `server.py` 가 `sys.stdout`/`sys.stderr` 가 `None` 인 것을 감지해 직접 `data\server.log` 로 로그를 남깁니다.
+- 서버가 응답(`/api/health` 200)할 때까지 최대 15초 기다린 뒤, **Edge `msedge.exe --app=<url>`**(없으면 Chrome `chrome.exe --app=<url>`, 둘 다 없으면 기본 브라우저)으로 열어 주소창·탭 없는 전용 앱 창으로 보여 줍니다. 앱 창의 작업 표시줄·제목 표시줄 아이콘은 페이지 파비콘(`web/favicon.ico`, `web/art/app-icon.ico` 와 같은 아이콘)을 따릅니다.
+- 첫 실행이라 `.venv`가 없으면 `install.bat` 을 숨김으로 먼저 실행하고, `.env`가 없으면 `.env.example` 을 복사합니다. 실행 로그는 `data\server.log` 에서 볼 수 있습니다(`data/` 는 `.gitignore` 대상).
+- `.\launch.bat` 을 직접 실행해도 같은 `launch.vbs` 로 넘겨 숨김 실행 + 앱 창으로 엽니다. 콘솔 로그를 보며 디버깅할 때는 지금처럼 `.\start.bat` 을 쓰면 됩니다(열린 콘솔 창에서 `server.py` 실행).
 - 기존처럼 `.\start.bat` 으로 직접 켜고 끄던 방식도 그대로 동작합니다.
 
 **종료 방법**
@@ -338,15 +342,16 @@ pickle-ai-village/
 │       └── props/           # tree · flowers · mailbox · mailboxFlag · letter · sign · crown · sparkle
 ├── config/agents.example.json  # 기본 주민 9명 프리셋 (skin 매핑 포함)
 ├── THIRD_PARTY_NOTICES.md   # 제3자 저작물(MIT) 고지
-├── tests/test_village.py    # 자동 테스트 81개 (unittest)
+├── tests/test_village.py    # 자동 테스트 84개 (unittest)
 ├── requirements.txt
 ├── .env.example
-├── install.bat / start.bat  # Windows 설치 / 실행
-├── launch.bat               # 바탕 화면 아이콘용 실행 (이미 켜져 있으면 브라우저만 열기)
-├── create_shortcut.bat      # 바탕 화면에 "Pickle AI Village" 바로가기 생성 (PowerShell WScript.Shell)
-├── stop.bat                 # 실행 중인 서버 종료 (.village.pid 또는 포트 점유 PID)
+├── install.bat / start.bat  # Windows 설치 / 실행 (start.bat = 콘솔 로그 보며 디버그용)
+├── launch.vbs               # 바탕 화면 아이콘용 숨김 실행 (wscript.exe · pythonw.exe 창 스타일 0 · Edge/Chrome --app 앱 창)
+├── launch.bat               # launch.vbs 로 넘기는 숨김 실행 래퍼
+├── create_shortcut.bat      # 바탕 화면에 "Pickle AI Village" 바로가기 생성 (wscript.exe + launch.vbs + app-icon.ico)
+├── stop.bat                 # 실행 중인 서버 종료 (.village.pid 또는 포트 점유 PID, pythonw.exe 포함)
 ├── install.sh  / start.sh   # macOS / Linux
-└── .gitignore               # .env · data/ · .venv/ · __pycache__/ · *.db · .village.pid 제외
+└── .gitignore               # .env · data/ · .venv/ · __pycache__/ · *.db · .village.pid 제외 (data/server.log 포함)
 ```
 
 ---
@@ -370,7 +375,7 @@ pickle-ai-village/
 python3 -m unittest discover -s tests -v
 ```
 
-- 총 **81개** 테스트 (모두 통과)
+- 총 **84개** 테스트 (모두 통과)
 - DB 초기화·기본 주민 9명 시드
 - 주민 CRUD · 상관/부하(순환 차단) · 촌장 삭제 보호 · 위치(`home_x`/`home_y`) 저장·초기화·검증
 - 수동 핸드오프: 지시 → 대기 → 결과 제출 → 완료 + 촌장/상관 보고
@@ -385,6 +390,8 @@ python3 -m unittest discover -s tests -v
 - JS 문법 검사(`esprima` 있으면 `web/app.js` 파싱)
 - `POST /api/shutdown`: 루프백·사설망·Tailscale·바인딩 HOST 허용 / 공인 IP·테스트 훅 없는 TestClient 403 / 테스트 훅으로 실제 프로세스 종료 없이 검증 / `should_exit` 정상 종료·강제 종료 폴백 / `.village.pid` 쓰기·삭제
 - 앱 아이콘(ICO 멀티사이즈 16~256 · PNG 192/512 · 투명 모서리) · PWA 매니페스트·링크·서비스 워커 · Windows 스크립트 ASCII/CRLF 및 핵심 명령 · 종료 UI 요소(모달·안내 화면·네이티브 confirm 미사용)
+- 숨김 실행기 `launch.vbs`: ASCII/CRLF · VBScript 블록 짝 · `.env` HOST/PORT 읽기 · `MSXML2.XMLHTTP /api/health` 확인과 15초 폴링 · `pythonw.exe`/`python.exe` 창 스타일 0 숨김 실행과 `data\server.log` · Edge/Chrome `--app=` 앱 창과 기본 브라우저 폴백 · 바로가기(`wscript.exe` + `launch.vbs` + `app-icon.ico`) · 개인정보·로컬 경로·개인 IP 미포함
+- `server.py` 숨김 실행 가드: `sys.stdout`/`sys.stderr` 가 `None` 일 때 `data/server.log` 로 리다이렉트(로그 회전 포함), `main()` 이 uvicorn 생성 전에 호출
 
 ## ⚠️ 미검증 항목
 
@@ -393,5 +400,5 @@ python3 -m unittest discover -s tests -v
 - 실제 `claude` · `codex` · `gemini` · `muse` CLI 실행 (설치·로그인·인자 형식은 PC마다 다를 수 있음 — `muse` 인자 형식은 특히 `muse --help` 확인 필요)
 - Meta Muse 유료 API(`MODEL_API_KEY`)로의 실제 호출 · 기타 상용 OpenAI 호환 API
 - 비공식 Naver Bird 로컬 프록시(Birdomation) 실제 연동
-- Windows 실기에서의 `create_shortcut.bat`(바로가기 `.lnk` 생성) · `launch.bat` · `stop.bat` 실행 (스크립트 문법·ASCII/CRLF·핵심 명령은 단위 테스트로 검증, 실제 Windows 셸 실행은 미검증)
+- Windows 실기에서의 `create_shortcut.bat`(바로가기 `.lnk` 생성) · `launch.vbs`(wscript 숨김 실행 + Edge/Chrome `--app` 앱 창) · `launch.bat` · `stop.bat` 실행 (스크립트 문법·ASCII/CRLF·핵심 명령은 단위 테스트로 검증, 실제 Windows 셸 실행은 미검증)
 - `pickle-claude-bridge` 실제 GitHub 저장소와의 git push (로컬 bare 저장소로 `git pull/push` 자동 동기화는 단위 테스트로 검증 — 실제 GitHub 자격 증명·네트워크 환경은 첫 사용 시 `🩺 연결 진단`으로 확인)

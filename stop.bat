@@ -28,6 +28,7 @@ if not defined PID goto :portlookup
 tasklist /FI "PID eq %PID%" /NH 2>nul | find "%PID%" >nul
 if errorlevel 1 goto :portlookup
 rem -- make sure the PID still belongs to our server (guards against a recycled PID)
+rem -- hidden launcher (launch.vbs) runs server.py with pythonw.exe or python.exe, so match the command line
 powershell -NoProfile -Command "try { $p = Get-CimInstance Win32_Process -Filter 'ProcessId=%PID%' -ErrorAction Stop; if ($p -and $p.CommandLine -match 'server\.py') { exit 0 } } catch {}; exit 1" >nul 2>nul
 if errorlevel 1 goto :portlookup
 

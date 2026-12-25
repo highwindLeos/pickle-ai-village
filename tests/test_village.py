@@ -1956,24 +1956,128 @@ class TestLauncherAndIconAssets(unittest.TestCase):
         self.assertIn("serviceWorker.register('/sw.js')", (ROOT / "web" / "app.js").read_text(encoding="utf-8"))
 
     def test_windows_scripts_ascii_crlf(self):
-        for name in ("start.bat", "install.bat", "launch.bat", "create_shortcut.bat", "stop.bat"):
+        for name in ("start.bat", "install.bat", "launch.bat", "launch.vbs", "create_shortcut.bat", "stop.bat"):
             raw = (ROOT / name).read_bytes()
             with self.subTest(script=name):
                 raw.decode("ascii")
                 self.assertNotIn(b"\n", raw.replace(b"\r\n", b""), f"{name}: CRLF 만 사용해야 함")
+                self.assertNotIn(b"\r", raw.replace(b"\r\n", b""), f"{name}: lone CR 금지")
                 self.assertTrue(raw.endswith(b"\r\n"), f"{name}: CRLF 로 끝나야 함")
         cs = (ROOT / "create_shortcut.bat").read_text(encoding="ascii")
-        for needle in ("Pickle AI Village.lnk", "launch.bat", "app-icon.ico", "WScript.Shell",
-                       "ExecutionPolicy Bypass"):
+        for needle in ("Pickle AI Village.lnk", "wscript.exe", "launch.vbs", "app-icon.ico",
+                       "WScript.Shell", "ExecutionPolicy Bypass", "$q = [string][char]34", "$s.WindowStyle = 7"):
             self.assertIn(needle, cs)
+        # 바로가기 대상은 launch.bat 이 아니라 wscript.exe + launch.vbs 여야 한다
+        self.assertIn("$s.TargetPath = 'wscript.exe'", cs)
+        self.assertIn("$s.Arguments = $q + (Join-Path $env:APP_DIR 'launch.vbs') + $q", cs)
+        self.assertNotIn("'launch.bat'", cs)
         launch = (ROOT / "launch.bat").read_text(encoding="ascii")
-        for needle in ("/api/health", 'start "Pickle AI Village" /min', "start.bat", "PORT=8792", "HOST=127.0.0.1"):
+        for needle in ('start "" wscript.exe "%~dp0launch.vbs"', "launch.vbs"):
             self.assertIn(needle, launch)
+        # launch.bat 은 숨김 실행기(launch.vbs)로 넘기기만 하고 콘솔 서버를 직접 띄우지 않는다
+        self.assertNotIn("start \"Pickle AI Village\" /min", launch)
+        self.assertNotIn("/api/health", launch)
         stop = (ROOT / "stop.bat").read_text(encoding="ascii")
-        for needle in (".village.pid", "/api/shutdown", "taskkill", "netstat", "PORT=8792"):
+        for needle in (".village.pid", "/api/shutdown", "taskkill", "netstat", "PORT=8792",
+                       r"-match 'server\.py'", "pythonw.exe"):
             self.assertIn(needle, stop)
         self.assertIn("create_shortcut.bat", (ROOT / "install.bat").read_text(encoding="ascii"))
         self.assertIn(".village.pid", (ROOT / ".gitignore").read_text(encoding="utf-8"))
+        # data/ 아래라 data/server.log 도 함께 무시된다
+        self.assertIn("data/", (ROOT / ".gitignore").read_text(encoding="utf-8"))
+
+    def test_launch_vbs_hidden_server_and_app_window(self):
+        vbs = (ROOT / "launch.vbs").read_text(encoding="ascii")
+        # 1) .env 의 HOST/PORT 를 읽고 기본값은 127.0.0.1:8792, 0.0.0.0 이면 127.0.0.1 로 연다
+        for needle in ("Option Explicit", ".env", '"HOST"', '"PORT"', '"127.0.0.1"', '"8792"',
+                       'openHost = "0.0.0.0"', "GetParentFolderName(WScript.ScriptFullName)"):
+            self.assertIn(needle, vbs)
+        # 2) MSXML2.XMLHTTP 로 /api/health 를 확인하고, 최대 15초(30 x 500ms) 기다린다
+        for needle in ("MSXML2.XMLHTTP", "On Error Resume Next", '"/api/health"', "WScript.Sleep 500",
+                       "For i = 1 To 30", "http.Status = 200"):
+            self.assertIn(needle, vbs)
+        # 3) 콘솔 창 없이(창 스타일 0) pythonw.exe 우선, 없으면 python.exe 숨김 + data\server.log 리다이렉트
+        self.assertIn(r".venv\Scripts\pythonw.exe", vbs)
+        self.assertIn(r".venv\Scripts\python.exe", vbs)
+        self.assertIn('shell.Run """" & pythonw & """ """ & serverPy & """", 0, False', vbs)
+        self.assertIn('shell.Run "cmd /c """"" & python & """ """ & serverPy & """ >> """ & logPath & """ 2>&1""", 0, False', vbs)
+        self.assertIn('logPath = fso.BuildPath(dataDir, "server.log")', vbs)
+        self.assertIn(r"data\server.log", vbs)
+        # 서버 실행은 모두 숨김(창 스타일 0)만 쓴다 (install.bat 은 숨김 + 완료 대기)
+        run_lines = [ln.strip() for ln in vbs.split("Sub OpenAppWindow")[0].splitlines() if "shell.Run" in ln]
+        self.assertEqual(len(run_lines), 3)
+        for ln in run_lines:
+            self.assertTrue(ln.endswith(", 0, False") or ln.endswith(", 0, True"), ln)
+        # 4) Edge/Chrome 앱 모드(--app=) 창, 없으면 기본 브라우저
+        for needle in ("--app=", "msedge.exe", "chrome.exe", r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
+                       r"%LocalAppData%\Google\Chrome\Application\chrome.exe", "FindInPath", "shell.Run appUrl, 1, False"):
+            self.assertIn(needle, vbs)
+        # 5) 첫 실행: .venv 가 없으면 install.bat(숨김, < nul), .env 가 없으면 .env.example 복사
+        self.assertIn("install.bat", vbs)
+        self.assertIn("< nul", vbs)
+        self.assertIn(".env.example", vbs)
+        # 6) VBScript 블록 짝이 맞는다 (Function/Sub/For/Do/If)
+        lines = [ln.strip() for ln in vbs.splitlines()]
+        self.assertEqual(sum(1 for ln in lines if ln.startswith("Function ")), sum(1 for ln in lines if ln == "End Function"))
+        self.assertEqual(sum(1 for ln in lines if ln.startswith("Sub ")), sum(1 for ln in lines if ln == "End Sub"))
+        self.assertEqual(sum(1 for ln in lines if ln.startswith("For ")), sum(1 for ln in lines if ln == "Next"))
+        self.assertEqual(sum(1 for ln in lines if ln.startswith("Do While ")), sum(1 for ln in lines if ln == "Loop"))
+        multiline_ifs = [ln for ln in lines if ln.startswith("If ") and ln.endswith("Then")]
+        self.assertEqual(len(multiline_ifs), sum(1 for ln in lines if ln == "End If"))
+        self.assertGreaterEqual(len(multiline_ifs), 5)
+        # 7) 개인정보·로컬 사용자 경로·개인 IP 금지
+        for text in (vbs, (ROOT / "create_shortcut.bat").read_text(encoding="ascii"),
+                     (ROOT / "launch.bat").read_text(encoding="ascii"),
+                     (ROOT / "stop.bat").read_text(encoding="ascii")):
+            for banned in ("100.91.96.69", "C:\\Users\\", "highwind", "leeseunghun"):
+                self.assertNotIn(banned.lower(), text.lower())
+
+    def test_ensure_std_streams_redirects_none_to_server_log(self):
+        tmp = tempfile.mkdtemp(prefix="village-log-")
+        real_out, real_err, real__out, real__err = sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__
+        try:
+            log_path = Path(tmp) / "data" / "server.log"
+            with mock.patch.object(server_mod, "SERVER_LOG", log_path):
+                sys.stdout = None  # type: ignore[assignment]
+                sys.stderr = None  # type: ignore[assignment]
+                hidden = server_mod._ensure_std_streams()
+            stream = sys.stdout
+            try:
+                self.assertTrue(hidden)
+                self.assertIs(sys.stdout, sys.stderr)
+                self.assertIsNotNone(sys.stdout)
+                print("hidden-launch-log-line", flush=True)
+                stream.close()
+            finally:
+                sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__ = real_out, real_err, real__out, real__err
+            self.assertIn("hidden-launch-log-line", log_path.read_text(encoding="utf-8"))
+            # 콘솔이 있으면 아무 것도 바꾸지 않는다
+            self.assertFalse(server_mod._ensure_std_streams())
+            # 큰 로그는 .1 로 회전한다
+            log_path.write_text("x" * (server_mod.SERVER_LOG_MAX_BYTES + 1), encoding="utf-8")
+            with mock.patch.object(server_mod, "SERVER_LOG", log_path):
+                sys.stdout = None
+                sys.stderr = None
+                try:
+                    server_mod._ensure_std_streams()
+                    print("after-rotate", flush=True)
+                finally:
+                    sys.stdout.close()
+                    sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__ = real_out, real_err, real__out, real__err
+            self.assertTrue((Path(tmp) / "data" / "server.log.1").exists())
+            self.assertIn("after-rotate", log_path.read_text(encoding="utf-8"))
+            self.assertNotIn("xxxx", log_path.read_text(encoding="utf-8"))
+        finally:
+            sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__ = real_out, real_err, real__out, real__err
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_server_main_guards_before_uvicorn(self):
+        src = (ROOT / "server.py").read_text(encoding="utf-8")
+        main_body = src.split("def main() -> None:")[1]
+        self.assertLess(main_body.index("_ensure_std_streams()"), main_body.index("import uvicorn"))
+        self.assertLess(main_body.index("_ensure_std_streams()"), main_body.index("uvicorn.Config("))
+        self.assertIn("sys.stdout is None", src)
+        self.assertIn("sys.stderr is None", src)
 
     def test_shutdown_ui_elements(self):
         html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")

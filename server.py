@@ -67,6 +67,9 @@ EXECUTOR = ThreadPoolExecutor(max_workers=6, thread_name_prefix="village-worker"
 
 # 실행 중인 서버 PID (stop.bat 이 이 파일을 읽어 깔끔하게 종료한다). 런타임 파일이라 커밋하지 않는다.
 PID_FILE = BASE_DIR / ".village.pid"
+# 콘솔 없는 pythonw.exe 로 실행(launch.vbs 숨김 실행)할 때 print·uvicorn 로그가 여기로 append 된다.
+SERVER_LOG = BASE_DIR / "data" / "server.log"
+SERVER_LOG_MAX_BYTES = 2 * 1024 * 1024
 # main() 에서 uvicorn.Server 를 담아 둔다 — /api/shutdown 이 should_exit 로 정상 종료를 요청한다.
 _UVICORN_SERVER: dict[str, object] = {"server": None}
 # 테스트에서 실제 프로세스 종료 대신 호출되는 대체 콜백 (None 이면 실제 종료)
@@ -1180,7 +1183,42 @@ if WEB_DIR.is_dir():
     app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
 
 
+def _ensure_std_streams() -> bool:
+    """pythonw.exe 처럼 콘솔이 없어 sys.stdout/sys.stderr 가 None 일 때 data/server.log 로 보낸다.
+
+    uvicorn 로깅 핸들러도 sys.stdout/sys.stderr 를 그대로 쓰므로 main() 에서 uvicorn.Config
+    를 만들기 전에 불러야 한다. (콘솔이 있으면 아무 것도 하지 않고 False)
+    """
+    if sys.stdout is not None and sys.stderr is not None:
+        return False
+    stream = None
+    try:
+        SERVER_LOG.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if SERVER_LOG.exists() and SERVER_LOG.stat().st_size > SERVER_LOG_MAX_BYTES:
+                backup = SERVER_LOG.with_name(SERVER_LOG.name + ".1")
+                if backup.exists():
+                    backup.unlink()
+                SERVER_LOG.rename(backup)
+        except OSError:
+            pass
+        stream = open(SERVER_LOG, "a", encoding="utf-8", errors="replace", buffering=1)
+    except OSError:
+        stream = open(os.devnull, "w", encoding="utf-8")
+    if sys.stdout is None:
+        sys.stdout = stream
+    if sys.stderr is None:
+        sys.stderr = stream
+    # C 확장·일부 라이브러리가 __stdout__/__stderr__ 를 직접 쓰는 경우까지 막는다
+    if sys.__stdout__ is None:
+        sys.__stdout__ = sys.stdout
+    if sys.__stderr__ is None:
+        sys.__stderr__ = sys.stderr
+    return True
+
+
 def main() -> None:
+    hidden_log = _ensure_std_streams()
     import uvicorn
 
     host = (os.environ.get("HOST") or "127.0.0.1").strip()
@@ -1201,7 +1239,9 @@ def main() -> None:
     if host == "0.0.0.0":
         print("  · 같은 와이파이의 폰에서는 PC의 내부 IP 주소로 접속하세요")
     print("  · 종료: Ctrl+C 또는 화면의 ⏻ 종료 버튼")
-    print("=" * 60)
+    if hidden_log:
+        print(f"  · 시작: {time.strftime('%Y-%m-%d %H:%M:%S')}  pid {os.getpid()}  (숨김 실행 로그: data/server.log)")
+    print("=" * 60, flush=True)
     if (os.environ.get("VILLAGE_OPEN_BROWSER") or "0") == "1":
         def _open():
             time.sleep(1.2)
