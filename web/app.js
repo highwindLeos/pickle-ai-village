@@ -175,7 +175,7 @@
   }
 
   // ============================================================ 캐릭터 스킨 & 아트 로딩
-  var SKIN_IDS_DEFAULT = ['pickle', 'codex', 'gemini'];
+  var SKIN_IDS_DEFAULT = ['pickle', 'naver_bird', 'naver_bird_boy', 'codex', 'codex_girl', 'gemini', 'gemini_girl', 'pickle_boy'];
   for (var _si = 1; _si <= 25; _si++) SKIN_IDS_DEFAULT.push('s_' + (_si < 10 ? '0' + _si : '' + _si));
   var FRAMES_DEFAULT = ['idle', 'walkA', 'walkB', 'work', 'raise', 'sleep', 'cheer', 'oops', 'wave', 'phone', 'tea', 'portrait'];
 
@@ -207,7 +207,8 @@
 
   function isValidSkin(skin) {
     if (!skin) return false;
-    if (skin === 'pickle' || skin === 'codex' || skin === 'gemini') return true;
+    if (skin === 'pickle' || skin === 'naver_bird' || skin === 'naver_bird_boy' || skin === 'codex' || skin === 'codex_girl' ||
+        skin === 'gemini' || skin === 'gemini_girl' || skin === 'pickle_boy') return true;
     return /^s_([0-9]{2})$/.test(skin) && parseInt(skin.slice(2), 10) >= 1 && parseInt(skin.slice(2), 10) <= 25;
   }
 
@@ -218,22 +219,27 @@
       return { id: skin, name: nm, short: nm.length > 8 ? nm.slice(0, 8) + '…' : nm, desc: meta.desc || '' };
     }
     if (skin === 'pickle') return { id: 'pickle', name: '피클 촌장 (민트 도트)', short: '피클', desc: '민트 ㅊ 휘장과 금빛 왕관' };
+    if (skin === 'naver_bird') return { id: 'naver_bird', name: '네이버 버드 (소녀)', short: '네이버 버드', desc: '네이버 버드 전용 여자아이 캐릭터 (새 인형)' };
+    if (skin === 'naver_bird_boy') return { id: 'naver_bird_boy', name: '네이버 버드 (소년)', short: '버드 소년', desc: '네이버 버드 전용 남자아이 캐릭터 (새 인형)' };
     if (skin === 'codex') return { id: 'codex', name: '코덱스 소년 (GPT 인형)', short: '코덱스', desc: '' };
+    if (skin === 'codex_girl') return { id: 'codex_girl', name: '코덱스 (소녀)', short: '코덱스 소녀', desc: '코덱스 매듭 인형 여자아이 캐릭터' };
     if (skin === 'gemini') return { id: 'gemini', name: '제미나이 소년 (별 인형)', short: '제미나이', desc: '' };
+    if (skin === 'gemini_girl') return { id: 'gemini_girl', name: '제미나이 (소녀)', short: '제미나이 소녀', desc: '제미나이 별 인형 여자아이 캐릭터' };
+    if (skin === 'pickle_boy') return { id: 'pickle_boy', name: '피클 (소년)', short: '피클 소년', desc: '피클 인형 남자아이 캐릭터' };
     return { id: skin, name: '스킨 ' + skin, short: skin, desc: '' };
   }
 
   function autoSkinFor(agent) {
-    if (!agent) return 'pickle';
+    if (!agent) return 's_03';
     var id = String(agent.id || '').toLowerCase();
     var nm = String(agent.name || '').toLowerCase();
     var role = String(agent.role || '').toLowerCase();
-    if (agent.is_chief || id === 'pickle' || nm.indexOf('피클') >= 0) return 'pickle';
+    if (id.indexOf('naver') >= 0 || nm.indexOf('버드') >= 0 || nm.indexOf('bird') >= 0) return 'naver_bird';
+    if (agent.is_chief || id === 'pickle' || id === 'pickle-mayor' || id === 'mayor' || nm.indexOf('피클') >= 0) return 's_03';
     if (id.indexOf('claude') >= 0 || nm.indexOf('claude') >= 0 || nm.indexOf('클로드') >= 0) return 's_08';
     if (id.indexOf('codex') >= 0 || nm.indexOf('codex') >= 0 || nm.indexOf('코덱스') >= 0) return 'codex';
     if (id.indexOf('gemini') >= 0 || nm.indexOf('gemini') >= 0 || nm.indexOf('제미나이') >= 0) return 'gemini';
     if (id.indexOf('muse') >= 0 || nm.indexOf('뮤즈') >= 0 || nm.indexOf('muse') >= 0) return 's_15';
-    if (id.indexOf('naver') >= 0 || nm.indexOf('버드') >= 0 || nm.indexOf('bird') >= 0) return 's_03';
     if (id.indexOf('adot') >= 0 || nm.indexOf('에이닷') >= 0) return 's_01';
     if (id.indexOf('eumcube') >= 0 || nm.indexOf('이음') >= 0) return 's_14';
     if (id.indexOf('toktalk') >= 0 || nm.indexOf('톡톡') >= 0) return 's_10';
@@ -246,7 +252,7 @@
   }
 
   function resolveSkin(agent) {
-    if (!agent) return 'pickle';
+    if (!agent) return 's_03';
     var s = String(agent.skin || '').trim().toLowerCase();
     if (isValidSkin(s)) return s;
     return autoSkinFor(agent);
@@ -507,7 +513,7 @@
   var pixelSpriteCache = {};
 
   function profileFor(agent) {
-    var chiefSkin = !agent || resolveSkin(agent) === 'pickle';
+    var chiefSkin = !agent || !!agent.is_chief || resolveSkin(agent) === 'pickle';
     if (chiefSkin) {
       return {
         key: 'chief',
@@ -610,11 +616,13 @@
     return bakePixelSprite(profileFor(agent), !!eyesClosed);
   }
 
-  // ============================================================ 마을 캔버스
+  // ============================================================ 마을 캔버스 (동적 뷰포트/카메라)
   var LW = 480, LH = 320, SCALE = 2, TILE = 16;
   var canvas = $('#village');
   var ctx = canvas.getContext('2d');
   var scenery = null;
+  var grassTile = null;
+  var SCENERY_SCALE = 2;  // view.dpr * zoom 에 맞춰 2~4배로 재베이크
   var cloudShadow = null;
   var glowCanvas = null;
   var shadowCanvas = null;
@@ -622,17 +630,27 @@
   var sprites = new Map();
   var tagEls = new Map();
   var chiefPos = { x: 240, y: 150 };
-  var CHAR_UNIT = 0.1; // 원본 이미지 1px → 논리 0.1px (480px 높이 ≈ 논리 48px)
-  var PX_SCALE = 2;    // 픽셀 도트 스프라이트(24×30) 확대 배율 → 논리 48×60
+  // 캐릭터 아트(높이 208px) → 논리 px 배율: 기존 0.1 대비 약 1.7배, 촌장은 약 1.95배
+  var CHAR_UNIT = 0.17;
+  var MAYOR_UNIT = 0.195;
+  var PX_SCALE = 1.15;        // 픽셀 도트 폴백(24×30) 확대 배율 → 약 27.6×34.5
+  var PX_SCALE_CHIEF = 1.3;    // 촌장 픽셀 도트 폴백 → 약 31×39
+
+  // 동적 뷰포트 상태 (ResizeObserver + window.devicePixelRatio)
+  var view = {
+    w: 0, h: 0, dpr: 1, zoom: 2, camX: LW / 2, camY: LH / 2,
+    visW: LW, visH: LH, visX0: 0, visY0: 0, visX1: LW, visY1: LH,
+    mobile: false, ready: false, _lastMobile: null
+  };
+  var MOBILE_MAX = 768;
+  var resizeTimer = null;
+  // 캐릭터가 커진 만큼 말풍선·이름표가 서로 겹치지 않도록 가로 48·세로 62 논리 px 간격의 엇갈림 배치
   var slots = [
-    [150, 146], [330, 146],
-    [158, 192], [322, 192],
-    [240, 206],
-    [196, 224], [284, 224],
-    [92, 152], [388, 152],
-    [70, 196], [414, 196],
-    [136, 254], [200, 264], [282, 262], [330, 248],
-    [148, 298], [240, 294], [332, 304], [62, 254]
+    [192, 192], [288, 192],
+    [144, 254], [336, 254], [240, 254], [96, 254], [384, 254],
+    [48, 126], [144, 126], [336, 126], [432, 126],
+    [96, 308], [192, 308], [288, 308], [384, 308],
+    [12, 190], [468, 190], [48, 254], [432, 254]
   ];
   var windowLights = [];
   var smokeSources = [];
@@ -681,14 +699,143 @@
     c.fillRect(x + 1, y + 1, w - 2, h - 2);
   }
 
+  // ------------------------------------------------------------ 뷰포트 · 카메라 (PC/모바일 동적 UI)
+  function isMobileLayout() {
+    var winW = view.w;
+    try { if (window.innerWidth) winW = window.innerWidth; } catch (e) { /* 무시 */ }
+    return winW <= MOBILE_MAX;
+  }
+
+  function worldToScreenX(wx) { return (wx - view.camX) * view.zoom + view.w / 2; }
+  function worldToScreenY(wy) { return (wy - view.camY) * view.zoom + view.h / 2; }
+  function screenToWorldX(sx) { return (sx - view.w / 2) / view.zoom + view.camX; }
+  function screenToWorldY(sy) { return (sy - view.h / 2) / view.zoom + view.camY; }
+
+  function clampCamera() {
+    var visW = view.w / view.zoom, visH = view.h / view.zoom;
+    var padX = view.mobile ? 14 : 36, padY = view.mobile ? 14 : 22;
+    var x0 = visW / 2 - padX, x1 = LW + padX - visW / 2;
+    view.camX = (x0 > x1) ? LW / 2 : Math.max(x0, Math.min(x1, view.camX));
+    var y0 = visH / 2 - padY, y1 = LH + padY - visH / 2;
+    view.camY = (y0 > y1) ? LH / 2 : Math.max(y0, Math.min(y1, view.camY));
+    view.visW = visW; view.visH = visH;
+    view.visX0 = view.camX - visW / 2; view.visX1 = view.camX + visW / 2;
+    view.visY0 = view.camY - visH / 2; view.visY1 = view.camY + visH / 2;
+  }
+
+  function computeCamera() {
+    var mobile = isMobileLayout();
+    view.mobile = mobile;
+    if (mobile) {
+      // 모바일: 광장(중심 240,182)이 화면 폭 약 250 논리 px 로 크게 들어오도록 자동 줌
+      view.zoom = Math.max(1.15, Math.min(2.4, view.w / 250));
+    } else {
+      // PC: 마을 전체(480×320)가 잘리지 않게 핏. 와이드 화면은 높이 기준으로 꽉 채우고 좌우를 숲으로 연장
+      view.zoom = Math.min(view.h / (LH + 6), view.w / LW);
+    }
+    if (!isFinite(view.zoom) || view.zoom <= 0) view.zoom = mobile ? 1.5 : 2;
+    var layoutChanged = view._lastMobile !== null && view._lastMobile !== mobile;
+    if (!view.ready || layoutChanged) {
+      view.camX = mobile ? 240 : LW / 2;
+      view.camY = mobile ? 182 : LH / 2;
+      view.zoom0 = view.zoom;
+    }
+    clampCamera();
+  }
+
+  function ensureSceneryScale() {
+    var desired = Math.max(2, Math.min(4, Math.ceil((view.dpr || 1) * (view.zoom || 1))));
+    if (!scenery || desired !== SCENERY_SCALE) {
+      SCENERY_SCALE = desired;
+      buildScenery();
+      buildGrassTile();
+    }
+  }
+
+  function resizeCanvas() {
+    var rect = null;
+    try { rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : null; } catch (e) { rect = null; }
+    var winW = 960, winH = 640;
+    try { winW = window.innerWidth || winW; winH = window.innerHeight || winH; } catch (e) { /* 무시 */ }
+    var cw = Math.max(120, Math.round((rect && rect.width) || winW));
+    var ch = Math.max(120, Math.round((rect && rect.height) || winH));
+    var dpr = 1;
+    try { dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1)); } catch (e) { dpr = 1; }
+    view.w = cw; view.h = ch; view.dpr = dpr;
+    var pxW = Math.max(1, Math.round(cw * dpr));
+    var pxH = Math.max(1, Math.round(ch * dpr));
+    if (canvas.width !== pxW) canvas.width = pxW;
+    if (canvas.height !== pxH) canvas.height = pxH;
+    computeCamera();
+    ensureSceneryScale();
+    var layoutChanged = view._lastMobile !== null && view._lastMobile !== view.mobile;
+    view.ready = true;
+    view._lastMobile = view.mobile;
+    updatePlaceTags();
+    if (layoutChanged) applyPanelsDefault();
+  }
+
+  function onViewportChange() {
+    if (resizeTimer) return;
+    resizeTimer = setTimeout(function () { resizeTimer = null; resizeCanvas(); }, 30);
+  }
+
+  function updatePlaceTags() {
+    var tags = [];
+    try { tags = document.querySelectorAll ? document.querySelectorAll('.place-tag') : []; } catch (e) { tags = []; }
+    for (var i = 0; i < tags.length; i++) {
+      var el = tags[i];
+      var wx = parseFloat(el.getAttribute ? el.getAttribute('data-wx') : NaN);
+      var wy = parseFloat(el.getAttribute ? el.getAttribute('data-wy') : NaN);
+      if (isNaN(wx) || isNaN(wy)) continue;
+      var sx = worldToScreenX(wx), sy = worldToScreenY(wy);
+      el.style.left = sx.toFixed(1) + 'px';
+      el.style.top = sy.toFixed(1) + 'px';
+      el.style.display = (sx < -70 || sx > view.w + 70 || sy < -30 || sy > view.h + 30) ? 'none' : '';
+    }
+  }
+
+  function buildGrassTile() {
+    var S = SCENERY_SCALE || 2;
+    var gw = TILE * 4, gh = TILE * 4; // 64×64 논리 px 반복 타일 (마을 밖 연장 잔디)
+    grassTile = document.createElement('canvas');
+    grassTile.width = gw * S; grassTile.height = gh * S;
+    var c = grassTile.getContext('2d');
+    c.setTransform(S, 0, 0, S, 0, 0);
+    c.imageSmoothingEnabled = false;
+    var turf = ['#86c967', '#8bcf6c', '#8fd473', '#82c463'];
+    for (var ty = 0; ty < 4; ty++) {
+      for (var tx = 0; tx < 4; tx++) {
+        var th = hash2(tx + 91, ty + 57);
+        c.fillStyle = turf[th % 4];
+        c.fillRect(tx * TILE, ty * TILE, TILE, TILE);
+      }
+    }
+    for (var i = 0; i < 16; i++) {
+      var hh = hash2(i * 7 + 3, i * 13 + 11);
+      var gx = hh % (gw - 4), gy = (hh >>> 8) % (gh - 5);
+      c.fillStyle = (hh % 2 === 0) ? '#6db45a' : '#a3dd86';
+      c.fillRect(gx, gy, 1, 3); c.fillRect(gx + 2, gy + 1, 1, 2);
+    }
+  }
+
+  function drawExtendedGrass(c, x0, y0, x1, y1) {
+    if (!grassTile) return;
+    var gw = TILE * 4, gh = TILE * 4;
+    var sx = Math.floor(x0 / gw) * gw, sy = Math.floor(y0 / gh) * gh;
+    for (var yy = sy; yy < y1; yy += gh) {
+      for (var xx = sx; xx < x1; xx += gw) c.drawImage(grassTile, xx, yy, gw, gh);
+    }
+  }
+
   function buildScenery() {
     windowLights = [];
     smokeSources = [];
     lampLights = [];
     scenery = document.createElement('canvas');
-    scenery.width = LW * SCALE; scenery.height = LH * SCALE;
+    scenery.width = LW * SCENERY_SCALE; scenery.height = LH * SCENERY_SCALE;
     var c = scenery.getContext('2d');
-    c.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+    c.setTransform(SCENERY_SCALE, 0, 0, SCENERY_SCALE, 0, 0);
     c.imageSmoothingEnabled = false;
     var rng = mulberry32(20261225);
 
@@ -1145,9 +1292,9 @@
   }
   function bakeShadow() {
     var cv = document.createElement('canvas');
-    cv.width = 24; cv.height = 8;
+    cv.width = 34; cv.height = 12;
     var c = cv.getContext('2d');
-    fillPixelEllipse(c, 12, 4, 10, 3.2, 'rgba(20,30,20,0.32)');
+    fillPixelEllipse(c, 17, 6, 14, 4.2, 'rgba(20,30,20,0.32)');
     shadowCanvas = cv;
   }
   function bakeRing(rx, ry, col) {
@@ -1170,13 +1317,13 @@
     return cv;
   }
   function buildArt() {
-    buildScenery();
+    ensureSceneryScale();
     bakeGlow();
     bakeCloudShadow();
     bakeShadow();
-    ringGreen = bakeRing(13, 5, '#2fa859');
-    ringRed = bakeRing(13, 5, '#d8483e');
-    ringGold = bakeRing(13, 5, '#f6c344');
+    ringGreen = bakeRing(17, 6, '#2fa859');
+    ringRed = bakeRing(17, 6, '#d8483e');
+    ringGold = bakeRing(17, 6, '#f6c344');
   }
 
   // ------------------------------------------------------------ 주민 스프라이트 상태
@@ -1194,7 +1341,7 @@
           x: 0, y: 0, baseX: 0, baseY: 0, vx: 0, vy: 0,
           phase: Math.random() * 10, seed: sprites.size + 1, radius: 8, init: false,
           stepPhase: 0, pauseTimer: 1 + Math.random() * 2, paused: false,
-          cheerUntil: 0, oopsUntil: 0, waveUntil: 0, teaUntil: 0, curH: 28
+          cheerUntil: 0, oopsUntil: 0, waveUntil: 0, teaUntil: 0, curH: 34, curW: 16, tagAnchorY: undefined
         };
         sprites.set(a.id, sp);
       }
@@ -1356,7 +1503,7 @@
     }
   }
   function drawSleepZ(c, sp, t, topY) {
-    var bx = Math.round(sp.x) + 8, by = Math.round(topY) - 2;
+    var bx = Math.round(sp.x) + Math.round((sp.curW || 16) * 0.42) + 2, by = Math.round(topY) - 2;
     var k1 = (t * 0.45 + sp.phase) % 1;
     var zx1 = Math.round(bx + 2 + k1 * 5), zy1 = Math.round(by - k1 * 9);
     drawZShape(c, zx1 + 1, zy1 + 1, 5, 'rgba(36,26,12,0.65)');
@@ -1365,6 +1512,17 @@
     var zx2 = Math.round(bx + 8 + k2 * 5), zy2 = Math.round(by - 12 - k2 * 11);
     drawZShape(c, zx2 + 1, zy2 + 1, 7, 'rgba(36,26,12,0.65)');
     drawZShape(c, zx2, zy2, 7, 'rgba(255,248,230,' + (0.95 - k2 * 0.5).toFixed(2) + ')');
+  }
+
+  // 말풍선은 커진 캐릭터에 맞춰 살짝 확대해 그린다
+  var BUBBLE_SCALE = 1.22;
+  function drawBubbleScaled(c, cx, topY, fn) {
+    c.save();
+    c.translate(cx, topY);
+    c.scale(BUBBLE_SCALE, BUBBLE_SCALE);
+    c.translate(-cx, -topY);
+    fn();
+    c.restore();
   }
 
   function drawResident(c, sp, t, now, night) {
@@ -1378,7 +1536,7 @@
     else if (st === 'working') bob = Math.abs(Math.sin(t * 6 + phase)) * 0.8;
     else if (st === 'needs_input') jump = Math.abs(Math.sin(t * 5 + phase)) * 4;
 
-    if (shadowCanvas) c.drawImage(shadowCanvas, x - 12, y - 4);
+    if (shadowCanvas) c.drawImage(shadowCanvas, x - 17, y - 6);
 
     if (state.selectedId === agent.id) drawRing(c, ringGold, x, y, 0.95);
     if (st === 'working') drawRing(c, ringGreen, x, y, 0.42 + 0.26 * Math.sin(t * 5 + phase));
@@ -1386,34 +1544,39 @@
 
     var frame = frameForSprite(sp, t, now);
     var skin = sp.skin;
+    var isChief = !!agent.is_chief;
     var drawn = false;
+    var unit = isChief ? MAYOR_UNIT : CHAR_UNIT;
     var img = artImage(skin, frame);
     if (img) {
       var iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
       if (iw && ih) {
         c.imageSmoothingEnabled = true;
-        var w = iw * CHAR_UNIT, h = ih * CHAR_UNIT;
+        var w = iw * unit, h = ih * unit;
         c.drawImage(img, sp.x - w / 2, sp.y - h - jump - bob, w, h);
         c.imageSmoothingEnabled = false;
         drawn = true;
-        sp.curH = h;
+        sp.curH = h; sp.curW = w;
       }
     }
     if (!drawn) {
       var pxs = getPixelSprite(agent, (st === 'idle' && (frame === 'sleep' || frame === 'tea')));
+      var pxsScale = isChief ? PX_SCALE_CHIEF : PX_SCALE;
+      var pw = SPR_W * pxsScale, ph = SPR_H * pxsScale;
       c.imageSmoothingEnabled = false;
-      c.drawImage(pxs, x - (SPR_W * PX_SCALE) / 2, y - 54 - Math.round(jump + bob), SPR_W * PX_SCALE, SPR_H * PX_SCALE);
-      sp.curH = 48;
+      c.drawImage(pxs, x - pw / 2, y - ph - Math.round(jump + bob), pw, ph);
+      sp.curH = ph; sp.curW = pw;
     }
 
-    // 왕관(촌장 + 상관)
+    // 왕관(촌장 + 상관) — 커진 머리 비율에 맞춰 크기 조정
     var crownImg = propImage('crown');
-    var hasCrown = (skin === 'pickle' || state.bossIds[agent.id]);
-    var crownH = hasCrown ? (skin === 'pickle' ? 12 : 8) : 0;
-    var headTop = (drawn ? (sp.y - sp.curH) : (y - 48)) - jump - bob;
+    var hasCrown = (isChief || skin === 'pickle' || state.bossIds[agent.id]);
+    var cw = Math.max(8, Math.round(sp.curH * (isChief ? 0.36 : 0.22)));
+    var chh = Math.round(cw / 1.266);
+    var crownH = hasCrown ? chh : 0;
+    var headTop = (sp.y - sp.curH) - jump - bob;
     if (hasCrown) {
-      var cw = skin === 'pickle' ? 16 : 11, chh = crownH;
-      var cy2 = Math.round(headTop - chh - 2);
+      var cy2 = Math.round(headTop - chh + 3);
       if (crownImg) {
         c.imageSmoothingEnabled = true;
         c.drawImage(crownImg, Math.round(sp.x - cw / 2), cy2, cw, chh);
@@ -1423,22 +1586,25 @@
       }
     }
 
-    var topY = headTop - (hasCrown ? crownH + 4 : 0);
+    var topY = headTop - (hasCrown ? crownH + 1 : 2);
+    sp.headTop = headTop;
+    sp.topY = topY;
+    sp.tagAnchorY = topY - 26;   // 이름표는 말풍선 위에 겹치지 않게
     if (sp.cheerUntil && now < sp.cheerUntil) {
-      drawSparkleAt(c, sp.x + 14, topY - 2, 9, 0.65 + 0.3 * Math.sin(t * 9 + phase));
+      drawSparkleAt(c, sp.x + sp.curW * 0.5 + 4, topY - 2, 9, 0.65 + 0.3 * Math.sin(t * 9 + phase));
     }
     if (sp.oopsUntil && now < sp.oopsUntil) {
-      drawBubbleBase(c, sp.x, topY, '#8a5a17', '#fff4d6');
-      var oxb = Math.round(sp.x), oyb = Math.round(topY - 12);
-      px(c, oxb - 5, oyb - 3, 2, 2, '#8a5a17'); px(c, oxb - 1, oyb - 3, 2, 2, '#8a5a17'); px(c, oxb + 3, oyb - 3, 2, 2, '#8a5a17');
-      px(c, oxb - 4, oyb + 2, 8, 1, '#8a5a17'); px(c, oxb - 2, oyb + 3, 4, 1, '#8a5a17');
+      drawBubbleScaled(c, sp.x, topY, function () {
+        drawBubbleBase(c, sp.x, topY, '#8a5a17', '#fff4d6');
+        var oxb = Math.round(sp.x), oyb = Math.round(topY - 12);
+        px(c, oxb - 5, oyb - 3, 2, 2, '#8a5a17'); px(c, oxb - 1, oyb - 3, 2, 2, '#8a5a17'); px(c, oxb + 3, oyb - 3, 2, 2, '#8a5a17');
+        px(c, oxb - 4, oyb + 2, 8, 1, '#8a5a17'); px(c, oxb - 2, oyb + 3, 4, 1, '#8a5a17');
+      });
     } else if (st === 'working' && !(sp.cheerUntil && now < sp.cheerUntil)) {
-      drawWorkBubble(c, sp, t, topY);
-      if ((Math.floor(t * 2 + phase) % 5) === 0) drawSparkleAt(c, sp.x + 14, topY + 14 + Math.sin(t * 8) * 2, 8, 0.85);
+      drawBubbleScaled(c, sp.x, topY, function () { drawWorkBubble(c, sp, t, topY); });
+      if ((Math.floor(t * 2 + phase) % 5) === 0) drawSparkleAt(c, sp.x + sp.curW * 0.5 + 4, topY + 16 + Math.sin(t * 8) * 2, 8, 0.85);
     } else if (st === 'needs_input' && !(sp.waveUntil && now < sp.waveUntil)) {
-      drawNeedsBubble(c, sp, t, topY);
-    } else if (st === 'idle' && frame === 'sleep' && skin !== 'pickle') {
-      drawSleepZ(c, sp, t, topY);
+      drawBubbleScaled(c, sp.x, topY, function () { drawNeedsBubble(c, sp, t, topY); });
     } else if (st === 'idle' && frame === 'sleep') {
       drawSleepZ(c, sp, t, topY);
     }
@@ -1593,9 +1759,11 @@
     for (var k = 0; k < conns.length; k++) {
       var other = sprites.get(conns[k].to);
       if (!other || !other.agent || !other.agent.in_village) continue;
-      drawDashedLine(c, sel.x, sel.y - 20, other.x, other.y - 20, conns[k].col, t);
+      drawDashedLine(c, sel.x, sel.y - (sel.curH || 34) * 0.55, other.x, other.y - (other.curH || 34) * 0.55, conns[k].col, t);
     }
   }
+
+  function bodyMidY(sp) { return sp.y - (sp.curH || 34) * 0.62; }
 
   function drawFlyingLetters(c, t, now) {
     for (var i = state.letters.length - 1; i >= 0; i--) {
@@ -1606,8 +1774,8 @@
       var a = sprites.get(L.from), b = sprites.get(L.to);
       if (!b || !b.agent || !b.agent.in_village) continue;
       if (p > 0.88 && !L.arrived) { L.arrived = true; waveSprite(L.to, now, 1500); }
-      var sx = a && a.agent && a.agent.in_village ? a.x : b.x - 30, sy = (a && a.agent && a.agent.in_village ? a.y : b.y) - 24;
-      var ex = b.x, ey = b.y - 24;
+      var sx = a && a.agent && a.agent.in_village ? a.x : b.x - 30, sy = (a && a.agent && a.agent.in_village ? bodyMidY(a) : bodyMidY(b));
+      var ex = b.x, ey = bodyMidY(b);
       var cxp = (sx + ex) / 2, cyp = Math.min(sy, ey) - 38;
       var q = p;
       var x = (1 - q) * (1 - q) * sx + 2 * (1 - q) * q * cxp + q * q * ex;
@@ -1625,17 +1793,35 @@
 
   function drawScene(t, now) {
     var c = ctx;
+    var dpr = view.dpr || 1, zoom = view.zoom || 1;
+    var k = zoom * dpr;
+    var tx = dpr * (view.w / 2 - view.camX * zoom);
+    var ty = dpr * (view.h / 2 - view.camY * zoom);
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.imageSmoothingEnabled = false;
-    if (scenery) c.drawImage(scenery, 0, 0);
-    c.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+    c.fillStyle = '#8bcf6c';
+    c.fillRect(0, 0, canvas.width, canvas.height);
+    c.setTransform(k, 0, 0, k, tx, ty);
     var night = state.theme === 'night';
     var i;
+    // 마을 밖(와이드/울트라와이드 화면의 여유 공간)도 잔디 타일로 자연스럽게 이어 그린다
+    drawExtendedGrass(c, view.visX0 - 2, view.visY0 - 2, view.visX1 + 2, view.visY1 + 2);
+    if (scenery) c.drawImage(scenery, 0, 0, LW, LH);
 
-    // 나무(그림 소품) — 살랑 흔들림
+    // 나무(그림 소품) — 살랑 흔들림. 마을 좌우 바깥으로는 숲 가장자리를 이어 그린다
+    var treePts = TREES.slice();
+    var step = 46, extYs = [58, 108, 158, 208, 258, 304];
+    var colsL = Math.max(0, Math.ceil((0 - view.visX0) / step));
+    var colsR = Math.max(0, Math.ceil((view.visX1 - LW) / step));
+    for (var e = 1; e <= colsL; e++) {
+      for (var j = 0; j < extYs.length; j++) treePts.push([-6 - (e - 1) * step - (j % 2 ? 8 : 0), extYs[j] + (e % 2) * 10]);
+    }
+    for (var e2 = 1; e2 <= colsR; e2++) {
+      for (var j2 = 0; j2 < extYs.length; j2++) treePts.push([LW + 6 + (e2 - 1) * step + (j2 % 2 ? 8 : 0), extYs[j2] + (e2 % 2) * 10]);
+    }
     var treeImg = propImage('tree');
-    for (i = 0; i < TREES.length; i++) {
-      var tp = TREES[i];
+    for (i = 0; i < treePts.length; i++) {
+      var tp = treePts[i];
       var sway = Math.sin(t * 1.4 + i * 1.7) * 0.9;
       if (treeImg) {
         var tiw = treeImg.naturalWidth || treeImg.width, tih = treeImg.naturalHeight || treeImg.height;
@@ -1650,10 +1836,10 @@
       }
     }
 
-    // 밤: 어두운 물들임 + 창문·가로등 불빛
+    // 밤: 어두운 물들임 + 창문·가로등 불빛 (보이는 영역 전체를 덮는다)
     if (night) {
       c.fillStyle = 'rgba(16, 22, 56, 0.58)';
-      c.fillRect(0, 0, LW, LH);
+      c.fillRect(view.visX0 - 4, view.visY0 - 4, view.visW + 8, view.visH + 8);
       drawNightLights(c, t);
     }
 
@@ -1727,9 +1913,13 @@
       }
       var el = tagEls.get(sp.agent.id);
       if (el) {
-        var topOff = 65;
-        el.style.left = (sp.x / LW * 100).toFixed(2) + '%';
-        el.style.top = ((sp.y - topOff) / LH * 100).toFixed(2) + '%';
+        var anchorY = (sp.tagAnchorY !== undefined) ? sp.tagAnchorY : (sp.y - 46);
+        var tsx = worldToScreenX(sp.x), tsy = worldToScreenY(anchorY);
+        el.style.left = tsx.toFixed(1) + 'px';
+        el.style.top = tsy.toFixed(1) + 'px';
+        var onScreen = tsx > -70 && tsx < view.w + 70 && tsy > -12 && tsy < view.h + 40;
+        el.style.display = onScreen ? '' : 'none';
+        el.style.zIndex = String(1000 + Math.round(sp.y));
       }
     });
     drawScene(t, now);
@@ -2674,20 +2864,35 @@
       }).catch(function (e) { toast(e.message, true); });
     });
 
-    // 캔버스 클릭 → 주민 선택
+    // 캔버스 클릭 → 주민 선택 (커진 캐릭터 히트박스에 맞춰 타원형 판정)
     canvas.addEventListener('click', function (ev) {
+      if (suppressClick) { suppressClick = false; return; }
       var rect = canvas.getBoundingClientRect();
-      var lx = (ev.clientX - rect.left) / rect.width * LW;
-      var ly = (ev.clientY - rect.top) / rect.height * LH;
+      var lx = screenToWorldX((ev.clientX - rect.left));
+      var ly = screenToWorldY((ev.clientY - rect.top));
       var best = null, bestD = 1e9;
       sprites.forEach(function (sp) {
         if (!sp.agent || !sp.agent.in_village) return;
-        var dx = lx - sp.x, dy = ly - (sp.y - 16);
-        var d = Math.sqrt(dx * dx + dy * dy * 0.8 * 0.8);
-        if (d < 26 && d < bestD) { best = sp; bestD = d; }
+        var hw = Math.max(11, (sp.curW || 16) * 0.62), hh = Math.max(20, (sp.curH || 34) * 0.56);
+        var cy = sp.y - hh * 0.9;
+        var nx = (lx - sp.x) / hw, ny = (ly - cy) / hh;
+        var d = nx * nx + ny * ny;
+        if (d <= 1 && d < bestD) { best = sp; bestD = d; }
       });
       if (best) openDrawer(best.agent.id);
     });
+
+    // 모바일/좁은 화면: 한 손가락 드래그로 마을 카메라 패닝
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerUp);
+    canvas.addEventListener('pointerleave', onPointerUp);
+    if (!window.PointerEvent) {
+      canvas.addEventListener('touchstart', onTouchStart, { passive: true });
+      canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+      canvas.addEventListener('touchend', onTouchEnd, { passive: true });
+    }
 
     // 드로어 닫기
     $('#drawer-backdrop').addEventListener('click', closeDrawer);
@@ -2820,6 +3025,86 @@
     document.addEventListener('visibilitychange', function () {
       if (!document.hidden) scheduleRefresh();
     });
+
+    // 뷰포트 변화(창 크기·회전·주소창 표시 변화) 감지 → 캔버스 동적 리사이즈
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('orientationchange', onViewportChange);
+    if (typeof ResizeObserver !== 'undefined') {
+      try {
+        if (!view._ro) { view._ro = new ResizeObserver(function () { onViewportChange(); }); }
+        view._ro.observe(canvas);
+      } catch (e) { /* 구형 브라우저는 resize 이벤트만 사용 */ }
+    }
+  }
+
+  // ------------------------------------------------------------ 카메라 패닝 상태
+  var suppressClick = false;
+  var pan = { active: false, id: null, lastX: 0, lastY: 0, moved: 0 };
+  var BRIEF_TOUCH = null;
+
+  function canPan() {
+    return view.mobile || (view.visW < LW - 1) || (view.visH < LH - 1);
+  }
+
+  function panStart(clientX, clientY, pid) {
+    if (!canPan()) return;
+    pan.active = true; pan.id = pid; pan.lastX = clientX; pan.lastY = clientY; pan.moved = 0;
+    if (canvas.classList) canvas.classList.add('panning');
+  }
+  function panMove(clientX, clientY) {
+    if (!pan.active) return;
+    var dx = clientX - pan.lastX, dy = clientY - pan.lastY;
+    pan.lastX = clientX; pan.lastY = clientY;
+    pan.moved += Math.abs(dx) + Math.abs(dy);
+    if (pan.moved > 6) {
+      view.camX -= dx / view.zoom; view.camY -= dy / view.zoom;
+      clampCamera();
+      updatePlaceTags();
+    }
+  }
+  function panEnd() {
+    if (!pan.active) return;
+    pan.active = false; pan.id = null;
+    if (canvas.classList) canvas.classList.remove('panning');
+    if (pan.moved > 6) {
+      suppressClick = true;
+      setTimeout(function () { suppressClick = false; }, 350);
+    }
+  }
+  function onPointerDown(ev) {
+    if (ev.pointerType === 'mouse' && ev.button !== undefined && ev.button !== 0) return;
+    panStart(ev.clientX, ev.clientY, ev.pointerId);
+    if (pan.active && canvas.setPointerCapture && ev.pointerId !== undefined) {
+      try { canvas.setPointerCapture(ev.pointerId); } catch (e) { /* 무시 */ }
+    }
+  }
+  function onPointerMove(ev) {
+    if (!pan.active) return;
+    if (pan.id !== null && ev.pointerId !== undefined && ev.pointerId !== pan.id) return;
+    panMove(ev.clientX, ev.clientY);
+  }
+  function onPointerUp(ev) {
+    if (!pan.active) return;
+    if (ev && pan.id !== null && ev.pointerId !== undefined && ev.pointerId !== pan.id) return;
+    panEnd();
+  }
+  function onTouchStart(ev) {
+    if (!ev.touches || ev.touches.length !== 1) return;
+    panStart(ev.touches[0].clientX, ev.touches[0].clientY, 't');
+  }
+  function onTouchMove(ev) {
+    if (!pan.active || !ev.touches || ev.touches.length !== 1) return;
+    if (ev.preventDefault) ev.preventDefault();
+    panMove(ev.touches[0].clientX, ev.touches[0].clientY);
+  }
+  function onTouchEnd() { panEnd(); }
+
+  function applyPanelsDefault() {
+    state.panelsHidden = !view.mobile;
+    var layout = $('#layout');
+    if (layout) layout.classList.toggle('panels-hidden', state.panelsHidden);
+    var btn = $('#btn-panels');
+    if (btn) btn.setAttribute('aria-pressed', state.panelsHidden ? 'false' : 'true');
   }
 
   // ============================================================ SSE + 시작
@@ -2835,9 +3120,11 @@
 
   function init() {
     bindEvents();
+    resizeCanvas();
     loadArtManifest();
     buildArt();
     applyThemeFromPref();
+    applyPanelsDefault();
     requestAnimationFrame(loop);
     api('/api/presets').then(function (res) {
       state.presets = (res && res.presets) || [];
@@ -2852,6 +3139,24 @@
       setInterval(function () { scheduleRefresh(); }, 15000);
     });
   }
+
+  // 디버그/검증용 훅 (테스트 하네스에서 뷰포트·카메라 상태를 읽는다)
+  try {
+    if (typeof window !== 'undefined') {
+      window.__villageDebug = {
+        view: function () {
+          return { w: view.w, h: view.h, dpr: view.dpr, zoom: view.zoom, camX: view.camX, camY: view.camY,
+            visX0: view.visX0, visX1: view.visX1, visY0: view.visY0, visY1: view.visY1, mobile: view.mobile, sceneryScale: SCENERY_SCALE };
+        },
+        panBy: function (dx, dy) {
+          view.camX -= dx / view.zoom; view.camY -= dy / view.zoom;
+          clampCamera(); updatePlaceTags();
+          return window.__villageDebug.view();
+        },
+        resize: function () { resizeCanvas(); return window.__villageDebug.view(); }
+      };
+    }
+  } catch (e) { /* 무시 */ }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();

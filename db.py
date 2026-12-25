@@ -148,6 +148,46 @@ def clean_skin(value) -> str:
     return skin
 
 
+# ---------------------------------------------------------------- 기본 스킨 마이그레이션
+CHIEF_DEFAULT_SKIN = "s_03"            # 피클 촌장 기본 = 연두머리 초록 인형
+NAVER_BIRD_DEFAULT_SKIN = "naver_bird"  # 네이버 버드 전용 새 인형 캐릭터
+_OLD_CHIEF_SKINS = ("", "pickle", "naver_bird")
+_OLD_NAVER_BIRD_SKINS = ("", "s_03")
+
+
+def _is_naver_bird_agent(agent_id, name) -> bool:
+    aid = str(agent_id or "").strip().lower()
+    nm = str(name or "").strip()
+    if aid == "naver-bird" or aid.startswith("naver-bird") or aid.startswith("naverbird"):
+        return True
+    return nm == "네이버 버드" or nm.startswith("네이버 버드")
+
+
+def migrate_default_skins(conn) -> dict:
+    """기본 스킨 자동 교정 (재시작마다 idempotent).
+
+    - 촌장(is_chief=1 또는 id 가 pickle-mayor/mayor)이고 skin 이 '', 'pickle', 'naver_bird' → 's_03'
+    - 네이버 버드(id/name 이 naver-bird 또는 '네이버 버드')이고 skin 이 '', 's_03' → 'naver_bird'
+    사용자가 명시적으로 다른 스킨(s_08 등)을 고른 주민은 건드리지 않는다.
+    """
+    changed = {"chief": 0, "naver_bird": 0}
+    rows = conn.execute("SELECT id, name, skin, is_chief FROM agents").fetchall()
+    for row in rows:
+        aid = str(row["id"] or "")
+        aid_l = aid.strip().lower()
+        name = str(row["name"] or "")
+        skin = str(row["skin"] or "").strip().lower()
+        is_mayor = bool(row["is_chief"]) or aid_l in ("pickle-mayor", "mayor")
+        if is_mayor and skin in _OLD_CHIEF_SKINS:
+            conn.execute("UPDATE agents SET skin = ? WHERE id = ?", (CHIEF_DEFAULT_SKIN, aid))
+            changed["chief"] += 1
+            continue
+        if _is_naver_bird_agent(aid, name) and skin in _OLD_NAVER_BIRD_SKINS:
+            conn.execute("UPDATE agents SET skin = ? WHERE id = ?", (NAVER_BIRD_DEFAULT_SKIN, aid))
+            changed["naver_bird"] += 1
+    return changed
+
+
 def validate_config(config) -> dict:
     """config dict 검증: 비밀값 직접 저장 금지."""
     if config is None:
@@ -598,4 +638,7 @@ def init_db(seed_if_empty: bool = True) -> bool:
                 item.setdefault("sort_order", i)
                 create_agent(item)
                 seeded = True
+    # 기존 DB의 옛 기본 스킨(촌장 pickle / 네이버 버드 s_03)도 재시작 시 자동으로 바로잡는다
+    with get_conn() as conn:
+        migrate_default_skins(conn)
     return seeded

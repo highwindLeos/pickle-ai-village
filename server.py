@@ -45,8 +45,13 @@ from bridge_sync import BridgeSync
 VERSION = "1.1.0"
 WEB_DIR = BASE_DIR / "web"
 
-# 캐릭터 스킨(web/art/<skin>/) — pickle 은 자체 민트 도트 촌장, 나머지는 agent-village 아트(MIT)
-SKINS = ("pickle", "codex", "gemini") + tuple(f"s_{i:02d}" for i in range(1, 26))
+# 캐릭터 스킨(web/art/<skin>/) — pickle 은 자체 민트 도트 폴백,
+# naver_bird/naver_bird_boy·codex_girl·gemini_girl·pickle_boy 는 새 커스텀 캐릭터 아트,
+# 나머지(codex·gemini·s_01~s_25)는 agent-village 아트(MIT).
+# 피클 촌장 기본 스킨은 s_03(연두머리 초록 인형), 네이버 버드 기본 스킨은 naver_bird(소녀).
+SKINS = (
+    "pickle", "naver_bird", "naver_bird_boy", "codex", "codex_girl", "gemini", "gemini_girl", "pickle_boy",
+) + tuple(f"s_{i:02d}" for i in range(1, 26))
 
 BRIDGE = BridgeSync()
 EXECUTOR = ThreadPoolExecutor(max_workers=6, thread_name_prefix="village-worker")
@@ -633,11 +638,11 @@ PRESETS = [
      "config": {"command": "muse", "args": ["-p", "{prompt}"], "timeout_s": 300, "cwd": ""},
      "note": "muse CLI 인자 형식은 `muse --help`로 확인 후 수정 (미검증)"},
     {"key": "naver-bird", "emoji": "🐦", "label": "Naver Bird (수동 핸드오프)", "name": "네이버 버드", "role": "검색·일상 도우미",
-     "color": "#22c55e", "skin": "s_03", "adapter_type": "manual_handoff",
+     "color": "#22c55e", "skin": "naver_bird", "adapter_type": "manual_handoff",
      "config": _manual("네이버 버드 (NAVER 앱)", "", ["NAVER 앱에서 '버드'를 열어요", "아래 지시를 복사해 붙여넣고 실행해요", "버드의 답변을 복사해 여기에 붙여넣고 제출해요"]),
      "note": "공식 외부 API 아직 없음(내년 초 예정) → 지시 복사·결과 붙여넣기"},
     {"key": "naver-bird-proxy", "emoji": "🐦", "label": "Naver Bird (로컬 프록시 · 비공식)", "name": "네이버 버드 (프록시)", "role": "검색·일상 도우미",
-     "color": "#22c55e", "skin": "s_03", "adapter_type": "http_proxy",
+     "color": "#22c55e", "skin": "naver_bird", "adapter_type": "http_proxy",
      "config": {"url": "http://127.0.0.1:8095/v1/chat/completions", "method": "POST",
                 "body_template": {"model": "bird", "messages": [{"role": "user", "content": "{prompt}"}]},
                 "response_path": "choices.0.message.content", "timeout_s": 90, "env_var": ""},
@@ -658,7 +663,7 @@ PRESETS = [
                        ["카카오톡에서 '톡톡박사' 채널 열기 (또는 ai4all.go.kr)", "아래 지시를 복사해 붙여넣고 물어봐요", "답변을 복사해 여기에 붙여넣고 제출해요"]),
      "note": "공개 호출 API 없음 → 수동 핸드오프"},
     {"key": "pickle-chief", "emoji": "🥒", "label": "피클 촌장 (우편함 허브)", "name": "피클 촌장", "role": "마을 촌장 · 허브",
-     "color": "#34d399", "skin": "pickle", "adapter_type": "bridge", "is_chief": True,
+     "color": "#34d399", "skin": "s_03", "adapter_type": "bridge", "is_chief": True,
      "config": {"folder": "to-pickle", "bridge_from": "village", "bridge_to": "pickle", "app_name": "Pickle"},
      "note": "to-pickle/ 우편함으로 요청·보고를 주고받는 촌장 (새로 추가하면 기존 촌장이 교체돼요)"},
     {"key": "ollama", "emoji": "🦙", "label": "Ollama (로컬 모델)", "name": "올라마", "role": "로컬 LLM",

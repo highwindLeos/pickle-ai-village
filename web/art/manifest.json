@@ -10,6 +10,44 @@
    "pixel": true
   },
   {
+   "id": "naver_bird",
+   "name": "네이버 버드 (소녀)",
+   "desc": "네이버 버드 전용 여자아이 캐릭터 (새 인형)",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "naver_bird_boy",
+   "name": "네이버 버드 (소년)",
+   "desc": "네이버 버드 전용 남자아이 캐릭터 (새 인형)",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
    "id": "codex",
    "name": "코덱스 소년 (GPT 인형)",
    "desc": "codex 주민 기본 캐릭터 (로고 인형 든 소년)",
@@ -29,9 +67,66 @@
    ]
   },
   {
+   "id": "codex_girl",
+   "name": "코덱스 (소녀)",
+   "desc": "코덱스 매듭 인형 여자아이 캐릭터",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
    "id": "gemini",
    "name": "제미나이 소년 (별 인형)",
    "desc": "gemini 주민 기본 캐릭터 (로고 인형 든 소년)",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "gemini_girl",
+   "name": "제미나이 (소녀)",
+   "desc": "제미나이 별 인형 여자아이 캐릭터",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "pickle_boy",
+   "name": "피클 (소년)",
+   "desc": "피클 인형 남자아이 캐릭터",
    "frames": [
     "idle",
     "walkA",

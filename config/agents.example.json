@@ -7,7 +7,7 @@
       "role": "마을 촌장 · 우편함 허브",
       "adapter_type": "bridge",
       "color": "#34d399",
-      "skin": "pickle",
+      "skin": "s_03",
       "is_chief": true,
       "in_village": true,
       "sort_order": 0,
@@ -104,7 +104,7 @@
       "role": "검색·일상 도우미 (수동 핸드오프)",
       "adapter_type": "manual_handoff",
       "color": "#22c55e",
-      "skin": "s_03",
+      "skin": "naver_bird",
       "boss_id": "meta-muse",
       "sort_order": 5,
       "config": {

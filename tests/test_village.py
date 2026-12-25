@@ -565,17 +565,23 @@ class TestSkinField(VillageTestCase):
         st = self.client.get("/api/state").json()
         agents = {a["id"]: a for a in st["agents"]}
         expected = {
-            "pickle": "pickle", "claude-code": "s_08", "codex": "codex", "gemini": "gemini",
-            "meta-muse": "s_15", "naver-bird": "s_03", "adot": "s_01", "eumcube": "s_14", "toktalk": "s_10",
+            "pickle": "s_03", "claude-code": "s_08", "codex": "codex", "gemini": "gemini",
+            "meta-muse": "s_15", "naver-bird": "naver_bird", "adot": "s_01", "eumcube": "s_14", "toktalk": "s_10",
         }
         for aid, skin in expected.items():
             self.assertEqual(agents[aid]["skin"], skin, aid)
-        for sid in ("pickle", "codex", "gemini", "s_01", "s_25"):
+        self.assertEqual(len(st["skins"]), 33)
+        for sid in ("pickle", "naver_bird", "naver_bird_boy", "codex", "codex_girl", "gemini", "gemini_girl", "pickle_boy", "s_01", "s_25"):
             self.assertIn(sid, st["skins"])
         pres = self.client.get("/api/presets").json()
-        self.assertIn("s_01", pres["skins"])
+        for sid in ("naver_bird", "naver_bird_boy", "codex_girl", "gemini_girl", "pickle_boy"):
+            self.assertIn(sid, pres["skins"])
         for p in pres["presets"]:
             self.assertIn(p.get("skin"), pres["skins"], p.get("key"))
+        by_key = {p["key"]: p for p in pres["presets"]}
+        self.assertEqual(by_key["pickle-chief"]["skin"], "s_03")        # 피클 촌장 = s_03
+        self.assertEqual(by_key["naver-bird"]["skin"], "naver_bird")     # 네이버 버드 = 여자아이
+        self.assertEqual(by_key["naver-bird-proxy"]["skin"], "naver_bird")
 
     def test_skin_create_update_validate(self):
         agent = self.create_agent(name="스킨 주민", skin="s_07")
@@ -605,10 +611,12 @@ class TestSkinField(VillageTestCase):
         art = ROOT / "web" / "art"
         manifest = json.loads((art / "manifest.json").read_text(encoding="utf-8"))
         ids = {s["id"] for s in manifest["skins"]}
-        for sid in ("pickle", "codex", "gemini", "s_01", "s_25"):
+        custom = ("naver_bird", "naver_bird_boy", "codex_girl", "gemini_girl", "pickle_boy")
+        for sid in ("pickle",) + custom + ("codex", "gemini", "s_01", "s_25"):
             self.assertIn(sid, ids)
         self.assertEqual(len([i for i in ids if i.startswith("s_")]), 25)
-        for sid in ("codex", "gemini", "s_01", "s_15", "s_25"):
+        self.assertEqual(len(ids), 33)
+        for sid in custom + ("codex", "gemini", "s_01", "s_15", "s_25"):
             for fr in ("idle", "walkA", "walkB", "work", "raise", "sleep", "cheer", "oops", "wave", "phone", "tea", "portrait"):
                 self.assertTrue((art / sid / f"{fr}.webp").is_file(), f"{sid}/{fr}.webp")
             self.assertTrue((art / sid / "about.json").is_file())
@@ -629,6 +637,94 @@ class TestSkinField(VillageTestCase):
         r = self.client.get("/art/manifest.json")
         self.assertEqual(r.status_code, 200)
         self.assertIn("skins", r.json())
+
+
+class TestNaverBirdArt(unittest.TestCase):
+    """신규 커스텀 캐릭터 스킨 5종(네이버 버드 소녀·소년, 제미나이·코덱스 소녀, 피클 소년) 아트 검증."""
+    FRAMES = ("idle", "walkA", "walkB", "work", "raise", "sleep", "cheer", "oops", "wave", "phone", "tea", "portrait")
+    CUSTOM = ("naver_bird", "naver_bird_boy", "gemini_girl", "codex_girl", "pickle_boy")
+    ABOUT = {
+        "naver_bird": {"name": "네이버 버드 (소녀)", "desc": "네이버 버드 전용 여자아이 캐릭터 (새 인형)", "made": 1798199100},
+        "naver_bird_boy": {"name": "네이버 버드 (소년)", "desc": "네이버 버드 전용 남자아이 캐릭터 (새 인형)", "made": 1798199000},
+        "gemini_girl": {"name": "제미나이 (소녀)", "desc": "제미나이 별 인형 여자아이 캐릭터", "made": 1798199200},
+        "codex_girl": {"name": "코덱스 (소녀)", "desc": "코덱스 매듭 인형 여자아이 캐릭터", "made": 1798199300},
+        "pickle_boy": {"name": "피클 (소년)", "desc": "피클 인형 남자아이 캐릭터", "made": 1798199400},
+    }
+
+    def _open(self, skin, fr):
+        from PIL import Image
+        p = ROOT / "web" / "art" / skin / f"{fr}.webp"
+        self.assertTrue(p.is_file(), f"{skin}/{fr}.webp")
+        return Image.open(p).convert("RGBA")
+
+    def test_about_and_manifest(self):
+        art = ROOT / "web" / "art"
+        manifest = json.loads((art / "manifest.json").read_text(encoding="utf-8"))
+        by_id = {s["id"]: s for s in manifest["skins"]}
+        self.assertEqual(len(manifest["skins"]), 33)
+        for skin in self.CUSTOM:
+            meta = self.ABOUT[skin]
+            about = json.loads((art / skin / "about.json").read_text(encoding="utf-8"))
+            self.assertEqual(about["name"], meta["name"])
+            self.assertEqual(about["desc"], meta["desc"])
+            self.assertEqual(about["made"], meta["made"])
+            self.assertIn(skin, by_id)
+            self.assertEqual(set(by_id[skin]["frames"]), set(self.FRAMES))
+
+    def test_frame_normalization_and_baseline(self):
+        # 기존 캐릭터(s_03)와 같은 208px 기준선(발끝 하단)으로 맞춰져야 한다
+        base = self._open("s_03", "idle")
+        self.assertEqual(base.size[1], 208)
+        for skin in self.CUSTOM:
+            for fr in self.FRAMES:
+                im = self._open(skin, fr)
+                w, h = im.size
+                if fr == "portrait":
+                    self.assertEqual(h, 200, f"{skin}/{fr}")
+                    continue
+                self.assertEqual(h, 208, f"{skin}/{fr} 높이")
+                self.assertLessEqual(w, 208, f"{skin}/{fr} 폭")
+                # 잘라 낸 바운딩 박스: 투명 여백 없이 위/아래/좌/우 끝이 캐릭터에 닿아야 한다
+                alpha = im.getchannel("A")
+                bbox = alpha.point(lambda a: 255 if a > 8 else 0).getbbox()
+                self.assertIsNotNone(bbox, f"{skin}/{fr}")
+                l, t, r, b = bbox
+                self.assertEqual(l, 0, f"{skin}/{fr} 좌")
+                self.assertEqual(b, 208, f"{skin}/{fr} 발끝 기준선")
+                self.assertLessEqual(r, w, f"{skin}/{fr}")
+                self.assertLessEqual(t, 2, f"{skin}/{fr} 상단")
+
+    def test_transparency_white_inside_opaque(self):
+        import numpy as np
+        for skin in self.CUSTOM:
+            im = self._open(skin, "idle")
+            arr = np.asarray(im)
+            a = arr[..., 3]
+            # 네 모서리는 완전 투명(배경 제거됨)
+            for y, x in ((0, 0), (0, arr.shape[1] - 1), (arr.shape[0] - 1, 0), (arr.shape[0] - 1, arr.shape[1] - 1)):
+                self.assertEqual(int(a[y, x]), 0, f"{skin} 모서리 ({y},{x})")
+            # 내부 흰 새 인형·양말·눈 하이라이트(거의 흰 불투명 픽셀)는 불투명하게 남아 있어야 한다
+            rgb = arr[..., :3].astype(int)
+            white_opaque = ((a > 200) & (rgb.min(axis=2) >= 225)).sum()
+            self.assertGreater(int(white_opaque), 80, f"{skin} 내부 흰색 픽셀이 지워졌을 수 있음")
+            # 흰 배경이 대부분 제거되어 투명 비율이 충분해야 한다
+            self.assertGreater(float((a == 0).mean()), 0.25, f"{skin} 투명 비율")
+
+    def test_walkb_is_mirror_of_walka(self):
+        import numpy as np
+        for skin in self.CUSTOM:
+            a = self._open(skin, "walkA")
+            b = self._open(skin, "walkB")
+            self.assertEqual(a.size, b.size)
+            # 손실 WebP 압축이므로 바이트가 아니라 실루엣(알파) 일치 + 픽셀 평균 오차로 좌우 반전을 확인한다
+            am = np.asarray(a)
+            bm = np.asarray(b)
+            ma = am[:, ::-1, 3] > 128
+            mb = bm[..., 3] > 128
+            iou = float((ma & mb).sum()) / max(1, int((ma | mb).sum()))
+            self.assertGreater(iou, 0.999, f"{skin} 미러 실루엣 IoU")
+            diff = np.abs(am[:, ::-1].astype(int) - bm.astype(int)).mean()
+            self.assertLess(float(diff), 15.0, skin)
 
 
 class TestSkinMigration(unittest.TestCase):
@@ -664,6 +760,38 @@ class TestSkinMigration(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_default_skins_auto_migrate(self):
+        """촌장(pickle/빈값/naver_bird) → s_03, 네이버 버드(빈값/s_03) → naver_bird. 다른 명시 스킨은 유지."""
+        tmp = tempfile.mkdtemp(prefix="village-mig2-")
+        prev = os.environ.get("VILLAGE_DB")
+        os.environ["VILLAGE_DB"] = os.path.join(tmp, "village.db")
+        try:
+            db.init_db(seed_if_empty=False)
+            a_old = db.create_agent({"name": "피클 촌장", "adapter_type": "bridge", "skin": "pickle", "is_chief": True})
+            a_nb = db.create_agent({"name": "네이버 버드", "adapter_type": "manual_handoff", "skin": "s_03"})
+            a_empty = db.create_agent({"name": "네이버 버드 (프록시)", "adapter_type": "http_proxy", "skin": ""})
+            a_mayor = db.create_agent({"id": "mayor", "name": "마을장", "adapter_type": "manual_handoff", "skin": "naver_bird"})
+            a_custom = db.create_agent({"name": "직접 고른 촌장", "adapter_type": "manual_handoff", "skin": "s_08"})
+            a_bird_custom = db.create_agent({"name": "네이버 버드", "adapter_type": "manual_handoff", "skin": "s_08"})
+            db.init_db(seed_if_empty=False)
+            ag = {a["id"]: a for a in db.list_agents()}
+            self.assertEqual(ag[a_old["id"]]["skin"], "s_03")       # 촌장 옛 기본값 → s_03
+            self.assertEqual(ag[a_nb["id"]]["skin"], "naver_bird")   # 네이버 버드 옛 기본값 → naver_bird
+            self.assertEqual(ag[a_empty["id"]]["skin"], "naver_bird")  # 빈값이지만 네이버 버드
+            self.assertEqual(ag[a_mayor["id"]]["skin"], "s_03")      # id mayor + naver_bird → s_03
+            self.assertEqual(ag[a_custom["id"]]["skin"], "s_08")     # 명시적 다른 스킨 유지
+            self.assertEqual(ag[a_bird_custom["id"]]["skin"], "s_08")
+            # 다시 실행해도 결과 동일(idempotent)
+            with db.get_conn() as conn:
+                changed = db.migrate_default_skins(conn)
+            self.assertEqual(changed, {"chief": 0, "naver_bird": 0})
+        finally:
+            if prev is None:
+                os.environ.pop("VILLAGE_DB", None)
+            else:
+                os.environ["VILLAGE_DB"] = prev
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 class TestFrontendSyntax(unittest.TestCase):
     def test_js_syntax_with_esprima(self):
@@ -678,6 +806,18 @@ class TestFrontendSyntax(unittest.TestCase):
         esprima.parseScript(src)
         self.assertIn("requestAnimationFrame", src)
         self.assertIn("EventSource", src)
+        # 동적 PC/모바일 캔버스 + 네이버 버드 스킨 매핑
+        self.assertIn("ResizeObserver", src)
+        self.assertIn("devicePixelRatio", src)
+        self.assertIn("naver_bird", src)
+        auto = src.split("function autoSkinFor")[1].split("function resolveSkin")[0]
+        self.assertIn("return 'naver_bird';", auto)
+        self.assertIn("return 's_03';", auto)
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('data-wx="240"', html)
+        css = (ROOT / "web" / "style.css").read_text(encoding="utf-8")
+        self.assertIn("env(safe-area-inset-bottom)", css)
+        self.assertIn("78dvh", css)
 
     def test_static_files_present(self):
         for name in ("index.html", "style.css", "app.js"):
@@ -706,6 +846,9 @@ class TestFrontendSyntax(unittest.TestCase):
         for a in data["agents"]:
             if a.get("boss_id"):
                 self.assertIn(a["boss_id"], ids)
+        by_id = {a["id"]: a for a in data["agents"]}
+        self.assertEqual(by_id["pickle"]["skin"], "s_03")      # 피클 촌장 = s_03
+        self.assertEqual(by_id["naver-bird"]["skin"], "naver_bird")  # 네이버 버드 = 여자아이 기본
 
 
 if __name__ == "__main__":
