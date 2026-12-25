@@ -1,15 +1,17 @@
 # 🏡 pickle-ai-village — 피클 AI 마을
 
-**피클(Pickle)이 촌장(허브)**이 되어, Claude Code · Codex · Gemini · Meta Muse · Naver Bird · 모두의 AI(에이닷올 · 이음큐브 · 톡톡박사) 같은 여러 AI 에이전트가 **한 마을에서 지시·협업·보고**를 주고받는 **PC용 독립 웹앱**입니다.
+**피클(Pickle)이 촌장(허브)**이 되어, Claude Code · Codex · Gemini · 메타 뮤즈(Meta Muse) · 네이버 버드(Naver Bird) · 모두의 AI(에이닷올 · 이음큐브 · 톡톡박사) 같은 여러 AI 에이전트가 **한 마을에서 지시·협업·보고**를 주고받는 **PC용 독립 웹앱**입니다.
 
-- 2D 도트/RPG 스타일 마을 화면 (자체 Canvas 픽셀아트 배경 · 외부 CDN 0)
-- **캐릭터 스킨 28종**: 강C님 `agent-village` 아트(MIT)의 캐릭터 27종(`codex`·`gemini`·`s_01`~`s_25`)과 자체 민트 도트 **피클 촌장(`pickle`)**, 마을 소품(나무·꽃·우체통·간판·왕관·편지·반짝이)
-- 주민 상태: 🟢 **일하는 중**(이동·작업 애니메이션) · 🔴 **확인/수동 입력 필요**(손들기) · ⚪ **쉬는 중**(수면 zZ)
-- 낮/밤 마을 전환 토글 · 조직도 보기 · 좌하단 `마을 밖` 트레이 · 우편함 뱃지
-- 주민을 클릭하면 상세 패널: 도트/캐릭터 초상화 · 역할 · 어댑터 · 연결 진단 · 작업/대화 이력 · **지시 보내기** · **협업 요청** · **수동 핸드오프 결과 붙여넣기** · **캐릭터 스킨 변경** · **상관/부하 설정**
-- 주민을 **드래그**해 마을 안 원하는 자리에 배치(위치 저장·재시작 후에도 유지), 상세 패널의 `위치 초기화`로 자동 배치로 복귀
+- 따뜻한 도트/RPG 스타일 마을 화면 (자체 Canvas 픽셀아트 배경 · 외부 CDN 0)
+- **캐릭터 스킨 33종** — agent-village 아트(MIT) 27종(`codex`·`gemini`·`s_01`~`s_25`), 커스텀 남/여 캐릭터 5종(`naver_bird`·`naver_bird_boy`·`codex_girl`·`gemini_girl`·`pickle_boy`), 자체 민트 도트 **피클 촌장(`pickle`)** + 마을 소품(나무·꽃·우체통·간판·왕관·편지·반짝이)
+- **낮/밤 테마 전환** — 낮에는 서 있는 `idle`, 밤에는 `sleep` + `zZ`(자는 모습)로 바뀌는 마을
+- 모든 모션(걷기·작업·손들기·점프 등)의 크기를 각 스킨의 `sleep`(자는 모습) 면적에 맞춰 자동 통일 (`0.85~1.45배`)
+- 주민 상태: 🟢 **일하는 중**(이동·작업 애니메이션) · 🔴 **확인/수동 입력 필요**(손들기) · ⚪ **쉬는 중**
+- 주민을 클릭하면 상세 패널: 도트/캐릭터 초상화 · 역할 · 어댑터 · 연결 진단 · **1:1 대화 탭(기본)** · 작업·설정 탭(지시 보내기 · 협업 요청 · 수동 핸드오프 · 스킨 · 위치 초기화 · 상관/부하 설정)
+- 주민을 **마우스·터치로 드래그**해 마을 안 원하는 자리에 배치 — 위치는 SQLite(`data/village.db`)에 영구 저장되고 재시작 후에도 유지, `위치 초기화`로 자동 배치 복귀
+- **모바일 · PC 동적 반응형 UI** — 창 크기에 맞춰 캔버스가 실시간으로 다시 그려지고, PC는 넓은 마을 + 우측 드로어, 모바일(≤768px)은 광장 중심 줌 + 하단 바텀시트
 - 기본 포트 `127.0.0.1:8792` (에이전트빌리지 기본 8791과 충돌 방지, `.env`로 변경)
-- Windows 우선 지원 + macOS/Linux 호환 · 모바일(같은 와이파이)에서도 열 수 있는 반응형 레이아웃
+- Windows 우선 지원 + macOS/Linux 호환 · 같은 와이파이의 폰에서도 열 수 있음
 
 ---
 
@@ -17,26 +19,28 @@
 
 ### Windows (권장)
 
-1. [Python 3.10+](https://www.python.org/downloads/) 와 [Git](https://git-scm.com/) 설치 (설치 시 **Add Python to PATH** 체크)
-2. 저장소 받기
-   ```bat
-   git clone https://github.com/YOUR_USER/pickle-ai-village.git
+1. [Python 3.10+](https://www.python.org/downloads/) 와 [Git](https://git-scm.com/) 설치 (Python 설치 시 **Add Python to PATH** 체크)
+2. PowerShell을 열고 저장소 받기
+   ```powershell
+   git clone https://github.com/highwindLeos/pickle-ai-village.git
    cd pickle-ai-village
    ```
 3. 설치
-   ```bat
-   install.bat
+   ```powershell
+   .\install.bat
    ```
 4. 실행
-   ```bat
-   start.bat
+   ```powershell
+   .\start.bat
    ```
    → 브라우저가 `http://127.0.0.1:8792` 로 자동으로 열립니다.
+
+> **PowerShell에서는 앞의 `.\` 를 꼭 붙이세요.** PowerShell은 현재 폴더의 실행 파일을 이름만으로는 실행하지 않기 때문에 `install.bat` 이 아니라 `.\install.bat`, `.\start.bat` 로 입력해야 합니다. (명령 프롬프트 `cmd`에서는 `install.bat` / `start.bat` 로 실행됩니다.)
 
 ### macOS / Linux
 
 ```bash
-git clone https://github.com/YOUR_USER/pickle-ai-village.git
+git clone https://github.com/highwindLeos/pickle-ai-village.git
 cd pickle-ai-village
 ./install.sh
 ./start.sh
@@ -51,7 +55,7 @@ cd pickle-ai-village
 | `HOST` | `127.0.0.1` | 접속 주소. 같은 와이파이의 폰에서 보려면 `0.0.0.0` |
 | `PORT` | `8792` | 포트 |
 | `BRIDGE_DIR` | (빈 값) | GitHub 우편함 저장소(`pickle-claude-bridge` 등) 로컬 클론 경로. 비우면 우편함 기능만 꺼짐 |
-| `BRIDGE_GIT_SYNC` | (비움 = 자동) | 우편함 자동 git 동기화. `BRIDGE_DIR`이 origin 리모트가 있는 git 저장소면 자동 켜짐. `0`/`false`/`off`/`no`로 끔 |
+| `BRIDGE_GIT_SYNC` | `1` (비우면 자동) | 우편함 자동 git 동기화(pull/push). `BRIDGE_DIR`이 origin 리모트가 있는 git 저장소면 켜짐. `0`/`false`/`off`/`no`로 끔 |
 | `BRIDGE_GIT_INTERVAL_S` | `30` | 수신 폴링에서 `git pull` 하는 최소 간격(초). 안전 최소 5초 |
 | `BRIDGE_GIT_COMMIT` / `BRIDGE_GIT_PUSH` | `0` | (예전 수동 플래그) `BRIDGE_GIT_SYNC=0`으로 자동 동기화를 끈 경우에만 로컬 commit / push |
 | `BRIDGE_POLL_S` | `60` | 우편함 자동 폴링 주기(초) |
@@ -61,38 +65,41 @@ cd pickle-ai-village
 
 ## 🖥 화면 사용법
 
-1. **상단 HUD** — 나무 프레임 마을 현황판(🟢 일하는 중 / 🔴 확인 필요 / ⚪ 쉬는 중 / 우편함 뱃지), 우측 액션 바(`🌙/☀️ 낮·밤 전환`, `조직도 보기`, `목록·로그 토글`, `우편함 동기화`, `＋ 새 주민 추가`)
-2. **마을 캔버스** — 중앙 민트 돌바닥 광장의 촌장 우체국 앞에 **피클 촌장**이 있고, 나머지 주민은 각자 스킨 캐릭터로 광장에 모여 있습니다. 주민 이름표 또는 캐릭터를 누르면 오른쪽 **상세 패널**이 열리고, 주민을 **드래그**하면 그 자리로 이동해 위치가 저장됩니다(`위치 초기화`로 자동 배치 복귀).
-   - 상태별 애니메이션: 일하는 중 `walkA↔walkB`/`work` · 확인 필요 `raise`(점프) · 쉬는 중 `sleep`+`zZ` · 완료 직후 `cheer` · 실패 `oops` · 편지 전달 `phone`
+1. **상단 HUD** — 나무 프레임 마을 현황판(🟢 일하는 중 / 🔴 확인 필요 / ⚪ 쉬는 중 / 우편함 뱃지), 우측 액션 바(`🌙/☀️ 낮·밤 전환`, `조직도`, `목록·로그`, `우편함 동기화`, `＋ 새 주민 추가`)
+2. **마을 캔버스** — 중앙 민트 돌바닥 광장의 촌장 우체국 앞에 **피클 촌장**이 있고, 나머지 주민은 각자 스킨 캐릭터로 광장에 모여 있습니다. 주민 이름표 또는 캐릭터를 누르면 오른쪽 **상세 패널**이 열리고, 주민을 **마우스·터치로 드래그**하면 그 자리로 이동해 위치가 SQLite에 저장됩니다(`위치 초기화`로 자동 배치 복귀).
+   - **낮/밤 테마** — 기본은 낮(`day`)이며, 낮에는 쉬는 주민이 `idle`(서 있는 모습), 밤에는 `sleep` + `zZ`(자는 모습)로 표시됩니다. 선택한 테마는 브라우저에 기억됩니다.
+   - 상태별 애니메이션: 일하는 중 `walkA↔walkB`/`work` · 확인 필요 `raise` · 쉬는 중 `idle`/`sleep`+`zZ` · 완료 직후 `cheer` · 실패 `oops` · 편지 전달 `phone` · 휴식 `tea`
+   - 모든 모션 프레임은 각 스킨의 `sleep`(자는 모습) 면적 기준으로 크기가 자동 통일됩니다(`0.85~1.45배` 범위로 보정).
    - 우편함에 새 편지가 있으면 우체통 깃발이 올라가고 반짝입니다. 작업을 보내면 주민 사이로 편지가 날아갑니다.
-3. **상세 패널** (주민을 누르면 열리고, 기본은 💬 **대화** 탭 · ⚙️ **작업 · 설정** 탭)
-   - 💬 **대화 탭 (기본)** — 주민에게 직접 질문하고 말풍선 타임라인으로 회신을 주고받습니다. `Enter` 전송 · `Shift+Enter` 줄바꿈(한글 IME 조합 중 Enter는 전송하지 않음), 긴 답변도 줄바꿈 그대로 보여 주며 `질문 복사`·`답변 복사`가 됩니다. 새로고침해도 `tasks`·`messages` 기록을 되읽어 대화가 그대로 남습니다.
-     - `working`/`queued` 상태는 점 3개(…) 대기 말풍선과 `응답 생성 중…` 배지로 표시됩니다.
-     - **수동 핸드오프 주민(네이버 버드·모두의 AI 3사)** — 대화창 안의 인라인 회신 카드에서 `📋 지시 복사` → `앱 열기` → 결과를 붙여넣고 `✅ 회신 등록`을 누르면 바로 왼쪽 AI 말풍선으로 바뀝니다(입력 중인 내용은 자동 갱신에도 보존).
+3. **상세 패널** (주민을 누르면 열림 · 기본은 💬 **대화** 탭, ⚙️ **작업 · 설정** 탭은 분리)
+   - 💬 **대화 탭 (기본)** — 주민에게 직접 질문하고 **말풍선 타임라인**으로 회신을 주고받습니다. `Enter` 전송 · `Shift+Enter` 줄바꿈(한글 IME 조합 중 Enter는 전송하지 않음), 긴 답변도 줄바꿈 그대로 보여 주며 `질문 복사`·`답변 복사` 버튼이 있습니다. 새로고침해도 `tasks`·`messages` 기록을 되읽어 대화가 그대로 남습니다.
+     - 대기 상태는 **점 3개(…) 대기 애니메이션**과 `응답 생성 중…` / `차례를 기다리는 중…` 배지로 표시됩니다.
+     - **수동 핸드오프 주민(네이버 버드·모두의 AI 3사)** — 대화창 안의 **인라인 핸드오프 카드**에서 `지시 복사` → `앱 열기` → 결과를 붙여넣고 `회신 등록`을 누르면 바로 왼쪽 AI 말풍선으로 바뀝니다(입력 중인 내용은 자동 갱신에도 보존).
      - **피클 촌장(우편함)** — `우편함에 편지를 보냈어요 · 회신 대기 중` 안내 말풍선이 뜨고, 답장 편지가 도착하면 자동으로 완료됩니다.
-     - 대화가 없으면 `아직 대화가 없어요. 아래에서 첫 질문을 보내 보세요!` 안내와 추천 질문 칩이 나오며, 칩을 누르면 입력창에 채워집니다.
+     - 대화가 없으면 `아직 대화가 없어요. 아래에서 첫 질문을 보내 보세요!` 안내와 **추천 질문 칩**이 나오며, 칩을 누르면 입력창에 채워집니다.
    - ⚙️ **작업 · 설정 탭** — 연결 진단, 진행 중인 작업, 지시 보내기, 협업 요청, 활동 이력, 편집·스킨·위치 초기화·삭제
-     - 🩺 **연결 진단** — CLI 설치 여부, API 키 환경변수 설정 여부, 프록시 연결 상태를 값 노출 없이 확인
-   - ✋ **진행 중인 작업** — 수동 핸드오프 카드의 `📋 지시 복사` → 해당 AI에 붙여넣기 → 결과를 붙여넣고 `✅ 결과 제출 · 완료 보고` → 촌장·상관에게 자동 보고
-   - 📨 **지시 보내기** — 보내는 사람(기본 촌장) 선택, `부하에게도 연쇄 전달` 체크 시 조직도 아래 부하들에게도 같은 지시가 전달됩니다
+     - 🩺 **연결 진단** — CLI 설치 여부, API 키 환경변수 설정 여부, 프록시 연결 상태, 우편함의 git 저장소·origin·자동 동기화 상태를 값 노출 없이 확인
+   - ✋ **진행 중인 작업** — 수동 핸드오프 카드의 `지시 복사` → 해당 AI에 붙여넣기 → 결과를 붙여넣고 `결과 제출 · 완료 보고` → 촌장·상관에게 자동 보고
+   - 📨 **지시 보내기** — 보내는 사람(기본 촌장) 선택, `부하 주민에게도 연쇄 전달` 체크 시 조직도 아래 부하들에게도 같은 지시가 전달됩니다
    - 🤝 **다른 주민에게 협업 요청** — 주민 → 주민 위임 작업
-   - 🎨 **캐릭터 스킨** — `✏️ 편집` 모달에서 스킨 갤러리(33종)를 눌러 원하는 캐릭터로 바로 변경
+   - 🎨 **캐릭터 스킨** — 스킨 버튼 또는 `편집` 모달의 스킨 갤러리(33종 + 자동 배정)를 눌러 원하는 캐릭터로 바로 변경
    - ✏️ **편집 / 🗑 삭제** — 이름·역할·색·스킨·상관·마을 안팎·어댑터 설정. 촌장은 다른 주민을 촌장으로 지정하기 전에는 삭제할 수 없습니다
 4. **최근 작업 / 실시간 활동 로그 / 우편함**
    - 작업 상태: ⏳ 대기 · 🟢 진행 중 · ✋ 입력 대기 · ✅ 완료 · ❌ 실패 · 🚫 취소
    - 우편함: 받은 편지 📥 · 보낸 편지 📤, `보관`을 누르면 저장소의 `archive/`로 이동
-5. **PC / 모바일 동적 UI** — 캔버스가 창 크기(`ResizeObserver` + `devicePixelRatio`)에 맞춰 실시간 리사이즈됩니다.
+5. **PC / 모바일 동적 반응형 UI** — 캔버스가 창 크기(`ResizeObserver` + `devicePixelRatio`)에 맞춰 실시간 리사이즈됩니다.
    - **PC 와이드 화면**: 마을이 화면 전체를 채우고(좌우는 잔디·숲으로 자연스럽게 연장) 좌상단 현황판 · 우상단 액션 바 · 우측 슬라이드 상세 드로어
-   - **모바일(≤768px)**: 광장 중심 자동 줌 + 빈 땅 한 손가락 드래그 패닝(주민 위를 드래그하면 주민 이동), 컴팩트 HUD(버튼 가로 스크롤·44px 터치), 상세 패널은 하단 바텀시트 드로어
+   - **모바일(≤768px)**: 광장 중심 자동 줌 + 빈 땅 한 손가락 드래그 패닝(주민 위를 드래그하면 주민 이동), 컴팩트 HUD(버튼 가로 스크롤·44px 터치 영역), 상세 패널은 하단 바텀시트 드로어
 6. **모바일 접속** — PC의 `.env`에서 `HOST=0.0.0.0` 으로 바꾸고 재시작한 뒤, 폰에서 `http://<PC 내부 IP>:8792` 접속 (집 와이파이 안에서만 사용하세요)
 
 ---
 
 ## 🎨 캐릭터 스킨과 아트 출처
 
+- **총 33종** — agent-village 아트 27종(`codex`·`gemini`·`s_01`~`s_25`) + 커스텀 남/여 페어 5종(`naver_bird` 소녀 · `naver_bird_boy` 소년 · `codex_girl` · `gemini_girl` · `pickle_boy`) + 피클 촌장 민트 도트(`pickle`, 폴백)
 - 기본 매핑: 피클 촌장 `s_03`(연두머리 초록 인형 + `crown.webp`) · Claude Code `s_08` · Codex `codex` · Gemini `gemini` · 메타 뮤즈 `s_15` · 네이버 버드 `naver_bird`(소녀) · 에이닷올 `s_01` · 이음큐브 `s_14` · 톡톡박사 `s_10`
-- `skin` 값은 `pickle`(민트 도트 폴백) · `naver_bird`(네이버 버드 소녀) · `naver_bird_boy`(네이버 버드 소년) · `codex` · `codex_girl` · `gemini` · `gemini_girl` · `pickle_boy` · `s_01` ~ `s_25` 중 하나이며 비워 두면 비슷한 기본 캐릭터가 자동 배정됩니다.
-- 새 커스텀 캐릭터 5종(`naver_bird`, `naver_bird_boy`, `codex_girl`, `gemini_girl`, `pickle_boy`)은 흰 배경을 가장자리 BFS flood-fill 로 지워 투명 WebP 12프레임으로 만들었습니다(내부 흰색은 불투명 유지, 높이 208px·발끝 하단 기준선 통일).
+- `skin` 값은 `pickle` · `naver_bird` · `naver_bird_boy` · `codex` · `codex_girl` · `gemini` · `gemini_girl` · `pickle_boy` · `s_01` ~ `s_25` 중 하나이며, 비워 두면 어댑터·역할에 맞는 기본 캐릭터가 자동 배정됩니다.
+- 새 커스텀 캐릭터 5종은 흰 배경을 가장자리 BFS flood-fill 로 지워 투명 WebP 12프레임으로 만들었습니다(내부 흰색은 불투명 유지, 높이 208px·발끝 하단 기준선 통일).
 - 기존 DB의 옛 기본 스킨(촌장 `pickle`, 네이버 버드 `s_03`)은 서버를 다시 시작할 때 자동으로 `s_03` / `naver_bird` 로 이동합니다(사용자가 직접 고른 다른 스킨은 유지).
 - 아트 파일은 `web/art/<skin>/<frame>.webp` 와 `web/art/props/` 에 있습니다. (idle · walkA · walkB · work · raise · sleep · cheer · oops · wave · phone · tea · portrait)
 - 캐릭터·소품 이미지 출처: **agent-village — 강C (MIT License, Copyright (c) 2026 강C)**. 원본 PNG를 WebP로 축소·재인코딩해 포함했습니다.
@@ -102,25 +109,24 @@ cd pickle-ai-village
 
 ---
 
-## 🤖 AI별 실제 연동 방식 (2026-12 기준)
+## 🤖 AI별 실제 연동 현황 (2026-12 기준)
 
-| AI | 어댑터 | 실제 연동 방식 | 현재 한계 · 준비물 |
+| AI | 어댑터 | 실제 연동 방식 | 준비물 · 현재 한계 |
 |---|---|---|---|
-| **피클 촌장** | `bridge` | `pickle-claude-bridge` 우편함의 `to-pickle/`에 편지를 씀. 새 편지가 오면 🔴으로 깜빡이고 `reply_to` 답장으로 자동 완료 | `BRIDGE_DIR` 설정 필요. 피클 앱은 몇 분 간격으로 우편함을 읽는 비동기 편지 방식 |
-| **Claude Code** | `cli` | 이 PC의 `claude -p "{prompt}"` 실행 (또는 `bridge`로 `to-claude/`에 편지) | `claude` CLI 설치·로그인 필요 |
-| **Codex** | `cli` | `codex exec "{prompt}"` 실행 | `codex` CLI 설치 필요 |
-| **Gemini** | `cli` | `gemini -p "{prompt}"` 실행 (`agy` 등 다른 명령은 편집에서 변경) | CLI 설치 필요 |
-| **Muse Code** | `cli` | `muse -p "{prompt}"` (프리셋) | CLI 인자 형식은 `muse --help`로 확인 후 수정 (**미검증**) |
-| **Meta Muse (메타 뮤즈)** | `openai_compat` | Meta 공식 Model API `https://api.meta.ai/v1` — OpenAI 호환 `/chat/completions`, 모델 `muse-wonder-1.0`(예시) | `.env`에 `MODEL_API_KEY` 필요. 실제 호출은 유료 키로만 검증 가능 (**미검증**) |
-| **Naver Bird (네이버 버드)** | `manual_handoff` (기본) | 지시 복사 → NAVER 앱 '버드'에서 작업 → 결과 붙여넣기 | **공식 외부 연동 API 아직 없음**(내년 초 예정) |
-| ↳ Naver Bird (비공식) | `http_proxy` | 오픈소스 로컬 프록시(예: Birdomation `http://127.0.0.1:8095/v1/chat/completions`)를 사용자가 직접 켰을 때 연동 | 비공식 · 사용자가 로컬에서 직접 실행해야 함 |
-| **모두의 AI · 에이닷올(SKT)** | `manual_handoff` | `ai4all.go.kr` 또는 에이닷에서 지시 복사 → 결과 붙여넣기 | **공개 호출 API 없음** — 추후 공식 API가 열리면 `openai_compat`/`http_proxy`로 교체 |
-| **모두의 AI · 이음큐브(KT)** | `manual_handoff` | 위와 동일 | 위와 동일 |
-| **모두의 AI · 톡톡박사(카카오)** | `manual_handoff` | 위와 동일 | 위와 동일 |
+| **Claude Code** | `cli` | 이 PC의 로컬 CLI 직접 실행 — 기본 프리셋 `claude -p "{prompt}"` | `claude` CLI 설치 + **로그인 필요**(`claude` → `/login`), **API 크레딧 충전 또는 Claude 구독 계정** 필요 |
+| **Codex** | `cli` | 로컬 CLI 직접 실행 — 기본 프리셋 `codex exec "{prompt}"` (Windows `.cmd` 래퍼 + 여러 줄/따옴표 프롬프트는 `codex exec -` + 표준입력) | `codex` CLI 설치·로그인. `%USERPROFILE%\.codex\config.toml` 문법 오류 주의 |
+| **Gemini** | `cli` | 로컬 CLI 직접 실행 — 기본 프리셋 `gemini -p "{prompt}"` (Windows `.cmd` 래퍼 + 여러 줄/따옴표 프롬프트는 `gemini -p ""` + 표준입력) | `gemini` CLI 설치·로그인. 다른 명령(`agy` 등)은 편집에서 변경 |
+| **메타 뮤즈 (Meta Muse)** | `openai_compat` | Meta 공식 Model API **`https://api.meta.ai/v1`** 직접 호출 — OpenAI 호환 `/chat/completions`, 모델 `muse-wonder-1.0`(예시) | `.env`의 **`MODEL_API_KEY`** 필요. 실제 호출은 유료 키로만 검증 가능 (**미검증**) |
+| **피클 촌장 (Pickle)** | `bridge` | `pickle-claude-bridge` 우편함에 편지 작성(`to-pickle/`). **자동 `git pull` / `push` 동기화**(`BRIDGE_GIT_SYNC`, 기본 30초 쿨다운)로 원격 저장소와 주고받고, 상대가 `to-claude/` 등에 `reply_to` 답장을 남기면 작업 자동 완료 → 촌장·상관에게 보고 | `BRIDGE_DIR`(우편함 저장소 로컬 클론) 설정 + git 자격 증명. 피클 앱은 몇 분 간격으로 우편함을 읽는 비동기 편지 방식 |
+| **네이버 버드 (Naver Bird)** | `manual_handoff` (기본) | 공식 외부 호출 API 미제공 → **인라인 수동 핸드오프**(대화창 카드에서 지시 복사 → NAVER 앱 '버드' 실행 → 결과 붙여넣고 회신 등록) | 공식 API 없음(내년 초 예정). 비공식 **`Birdomation` 로컬 프록시**(`http://127.0.0.1:8095/v1/chat/completions`, `http_proxy`)를 직접 켰을 때만 선택 연동 |
+| **모두의 AI · 에이닷올 (SKT)** | `manual_handoff` | 공식 외부 호출 API 미제공 → **인라인 수동 핸드오프** (`ai4all.go.kr` 또는 에이닷) | 공개 호출 API 없음 — 추후 공식 API가 열리면 `openai_compat`/`http_proxy`로 교체 |
+| **모두의 AI · 이음큐브 (KT)** | `manual_handoff` | 공식 외부 호출 API 미제공 → **인라인 수동 핸드오프** (`ai4all.go.kr` 또는 KT 서비스) | 공개 호출 API 없음 |
+| **모두의 AI · 톡톡박사 (카카오)** | `manual_handoff` | 공식 외부 호출 API 미제공 → **인라인 수동 핸드오프** (카카오톡 채널 또는 `ai4all.go.kr`) | 공개 호출 API 없음 |
+| Muse Code | `cli` | `muse -p "{prompt}"` (프리셋) | CLI 인자 형식은 `muse --help`로 확인 후 수정 (**미검증**) |
 | Ollama / OpenAI / OpenRouter / vLLM 등 | `openai_compat` | OpenAI Chat Completions 호환 서버 | `base_url`·`model`·`env_var` 지정. Ollama는 키 불필요 |
 | 사내 웹훅 · 자체 에이전트 서버 | `http_proxy` | JSON 템플릿(`{prompt}` `{title}` `{agent}`)으로 요청 → `response_path`로 응답 추출 | 엔드포인트 필요 |
 
-> **메모** — 네이버 버드·모두의 AI 3사는 공식 API가 없어 기본 프리셋이 **수동 핸드오프 카드**입니다. 나중에 공식 API가 공개되면 주민 편집에서 어댑터만 `openai_compat`/`http_proxy`로 바꾸면 됩니다(프리셋 슬롯이 준비되어 있음).
+> **메모** — 네이버 버드·모두의 AI 3사는 공개 호출 API가 없어 기본 프리셋이 **인라인 수동 핸드오프 카드**입니다. 나중에 공식 API가 공개되면 주민 편집에서 어댑터만 `openai_compat`/`http_proxy`로 바꾸면 됩니다(프리셋 슬롯이 준비되어 있음).
 
 ### 기본 주민 조직도 (편집 가능)
 
@@ -146,13 +152,13 @@ cd pickle-ai-village
    ```env
    BRIDGE_DIR=C:\Users\YOUR_USER\pickle-claude-bridge
    ```
-3. 앱을 다시 시작하면 상단 `📮 우편함 연결` 이 켜집니다. (60초마다 자동 폴링, `POST /api/bridge/sync`로 수동 동기화)
+3. 앱을 다시 시작하면 상단 `우편함` 상태가 켜집니다. (`BRIDGE_POLL_S` 기본 60초마다 자동 폴링, 헤더 `우편함` 버튼 또는 `POST /api/bridge/sync`로 수동 동기화)
 
 ### 자동 Git 동기화 (기본 켜짐)
 
-`BRIDGE_DIR`이 **origin 리모트가 있는 git 저장소**이고 PC에 `git`이 있으면 별도 설정 없이 자동으로 켜집니다. (끄려면 `.env`에 `BRIDGE_GIT_SYNC=0`, 최소 pull 간격은 `BRIDGE_GIT_INTERVAL_S`, 기본 30초)
+`BRIDGE_DIR`이 **origin 리모트가 있는 git 저장소**이고 PC에 `git`이 있으면 별도 설정 없이 자동으로 켜집니다. (끄려면 `.env`에 `BRIDGE_GIT_SYNC=0`, 최소 pull 간격은 `BRIDGE_GIT_INTERVAL_S`, 기본 30초·최소 5초)
 
-- **발신 시 (편지를 쓴 직후)** — 공유 락 안에서 `git pull --rebase --autostash` → **방금 쓴 편지 파일만** `git add` → `git commit -m "village: letter to <받는이>"` → `git push`. 사용자의 다른 로컬 변경(미커밋·스테이징된 파일)은 스테이징·커밋하지 않습니다.
+- **발신 시 (편지를 쓴 직후)** — 공유 락 안에서 `git pull --rebase --autostash` → **방금 쓴 편지 파일만** `git add` → `git commit -m "village: letter to <받는이>"` → `git push`(그사이 원격이 앞서갔으면 한 번 더 pull 후 재시도). 사용자의 다른 로컬 변경(미커밋·스테이징된 파일)은 스테이징·커밋하지 않습니다.
 - **수신 폴링 시** — `BRIDGE_POLL_S` 폴링에서 `BRIDGE_GIT_INTERVAL_S` 쿨다운마다 `git pull --rebase --autostash`. 실패해도 로그·진단에만 남기고 로컬 편지 스캔은 계속합니다. 충돌로 멈춘 rebase는 자동으로 `rebase --abort` 합니다. `POST /api/bridge/sync` 수동 동기화는 쿨다운을 무시하고 바로 pull합니다.
 - **실패해도 편지는 안전** — push가 실패하면 편지는 로컬에 남고 작업은 `✋ 확인 대기` 상태를 유지하며, 안내 메타(`bridge_git_pushed`, `bridge_git_status`, `bridge_git_error`)에 결과가 기록됩니다. 주민 상세의 `🩺 연결 진단`에서 git 저장소·origin·자동 동기화 활성 여부와 최근 pull/push 상태·오류를 확인할 수 있습니다.
 - **전제 조건 (PC에서 한 번만)** — PC에 Git 설치 + `git push`가 프롬프트 없이 되도록 자격 증명 준비:
@@ -165,7 +171,7 @@ cd pickle-ai-village
 
 - 폴더: `to-pickle/`(피클), `to-claude/`(Claude Code), `to-gemini/`(Gemini), `to-<이름>/`(자유), `archive/`
 - 편지 파일: `{YYYYMMDD}T{HHMMSS}-{보낸이}-{제목}.md`, 머리말
-  ```
+  ```markdown
   ---
   id: 20261225T194500-pickle
   from: pickle
@@ -183,6 +189,45 @@ cd pickle-ai-village
 - **보내는 편지**: 주민의 어댑터를 `bridge`(우편함 편지)로 두면 지시를 편지로 써서 해당 폴더에 넣습니다.
 - 이미 동기화한 편지는 중복 처리하지 않고, 앱이 보낸 편지(발신 기록 있음)도 다시 읽지 않습니다. 앱은 편지를 고치거나 지우지 않습니다 — `보관`만 `archive/`로 옮깁니다.
 - git 자동 동기화는 `BRIDGE_DIR`이 origin 리모트가 있는 git 저장소이면 **기본 켜짐**입니다. 끄려면 `.env`에 `BRIDGE_GIT_SYNC=0`을 넣으세요(그때는 예전처럼 `BRIDGE_GIT_COMMIT=1`/`BRIDGE_GIT_PUSH=1`로 로컬 커밋·push만 수동으로 켤 수 있습니다).
+
+---
+
+## 🛠 Windows 설치·실행 & 자주 겪는 문제 해결
+
+### 1) PowerShell에서 `.\install.bat` / `.\start.bat`
+
+- PowerShell은 현재 폴더를 실행 경로로 보지 않으므로 반드시 앞에 `.\` 를 붙입니다: `.\install.bat`, `.\start.bat`.
+- `install.bat` 은 Python 3.10+ 를 확인하고 `.venv` 생성 → `requirements.txt` 설치 → `.env.example`을 `.env`로 복사합니다. 이미 `.env`가 있으면 덮어쓰지 않습니다.
+- 설치·실행 오류를 보려면 파일을 더블클릭하기보다 **열려 있는 PowerShell 창에서** `.\install.bat` / `.\start.bat` 을 직접 실행하세요. 창이 바로 닫히지 않아 오류 메시지를 읽을 수 있습니다. (`.bat`은 PowerShell 실행 정책의 영향을 받지 않습니다)
+
+### 2) 업데이트(`git pull`) 후 예전 화면이 그대로일 때
+
+1. 서버 창에서 `Ctrl+C` 로 멈춘 뒤 `.\start.bat` 으로 다시 시작합니다. (파이썬 서버는 시작할 때 코드를 읽으므로 재시작이 필요합니다)
+2. 브라우저에서 **`Ctrl+F5`** (Mac은 `Cmd+Shift+R`)로 새로고침해 `app.js`·`style.css` 캐시를 비웁니다.
+3. 새 환경변수가 생겼으면 `.env.example`과 `.env`를 비교해 필요한 줄을 옮겨 적습니다.
+
+### 3) CLI를 못 찾거나 한글·줄바꿈 프롬프트가 깨질 때
+
+- Windows `.cmd` 래퍼 자동 탐색 — CLI 어댑터는 먼저 `shutil.which`(PATH)로 찾고, 없으면 Windows에서 `%APPDATA%\npm\<명령>.cmd`, `%USERPROFILE%\.local\bin\<명령>.exe`, `%USERPROFILE%\.npm-global\<명령>.cmd`, `%LOCALAPPDATA%\Programs\<명령>\<명령>.exe` 순으로 찾습니다. 그래도 못 찾으면 CLI를 설치하고 PATH에 잡히게 하거나 주민 편집의 `command`에 전체 경로를 적으세요.
+- 한글·줄바꿈 stdin 자동 전달 — Windows에서 실행 파일이 `.cmd`/`.bat` 래퍼이고 프롬프트에 줄바꿈이나 따옴표가 있으면, 인자로 잘라먹히지 않도록 프롬프트를 표준입력으로 넘깁니다: `claude -p` + stdin, `codex exec -`, `gemini -p ""` + stdin. (`d00621f`, `e34b06f`) 편집에서 `args`를 고칠 때는 `{prompt}` 자리를 남겨 두거나, 자리를 빼면 항상 stdin으로 전달됩니다.
+
+### 4) Claude Code 오류
+
+- **`Not logged in · Please run /login`** — PowerShell에서 `claude` 를 실행 → 프롬프트에 `/login` 입력 후 Enter → 열린 브라우저에서 로그인합니다. 브라우저가 자동으로 안 열리면 **`c`** 키로 로그인 URL을 복사하거나, 터미널에서 **Shift+드래그**로 링크를 복사해 브라우저에 붙여넣으세요. 로그인 후 `claude`를 종료하고 마을에서 다시 지시합니다.
+- **`Credit balance is too low`** — Anthropic API 크레딧이 떨어진 상태입니다. Anthropic Console에서 **API 크레딧을 충전**하거나, Claude Code 사용이 포함된 **구독 계정으로 다시 로그인**하세요(`claude` → `/login`).
+
+### 5) Codex 오류 — `config.toml` TOML 구문 오류
+
+- 설정 파일은 **`%USERPROFILE%\.codex\config.toml`** 입니다(개인 PC의 실제 경로는 문서·이슈에 적지 말고 이 일반 표기로 확인하세요).
+- TOML에서는 **`[desktop]` 같은 `[테이블]` 머리글 뒤의 키는 모두 그 테이블에 속합니다.** `sandbox_mode` · `approval_policy` · `model` 같은 최상위 키를 `[desktop]` 아래에 잘못 배치하면 "unknown field" 또는 구문 오류가 납니다. 최상위 키는 첫 `[테이블]` 머리글 **위**에 두세요.
+- 키 이름 오타(예: 키 이름 자리에 `toml` 같은 잘못된 단어가 들어간 경우), 문자열 따옴표(`"..."`), 불리언(`true`/`false` 소문자)을 확인하세요. PowerShell에서 `codex --version` 또는 `codex exec "ping"`이 정상으로 도는지 먼저 확인하면 설정 문제를 빠르게 가릴 수 있습니다.
+
+### 6) 피클 우편함 자동 동기화가 안 될 때
+
+- `.env`의 `BRIDGE_GIT_SYNC`(기본 자동 활성, 끄려면 `0`/`false`/`off`/`no`), `BRIDGE_GIT_INTERVAL_S`(기본 30초, 최소 5초)를 확인합니다.
+- 앱은 `GIT_TERMINAL_PROMPT=0`으로 git을 실행하므로 **로그인 입력 창을 기다리지 않고 곧바로 실패**합니다. 우편함 폴더에서 PowerShell로 `git pull` · `git push`가 한 번 성공하는지 확인하세요(Windows는 Git Credential Manager 로그인, SSH 리모트는 ssh-agent 등록).
+- 주민 상세의 **`연결 진단`** 에서 git 설치 여부 · git 저장소 여부 · origin 리모트 · 자동 git 동기화 켜짐/꺼짐 · 최근 pull/push 성공 여부와 오류 메시지를 확인합니다.
+- **업데이트 전 확인** — 로그인·네트워크 문제로 push되지 않고 로컬에만 남은 편지가 있는지 우편함 폴더에서 `git status`로 확인하고, 있으면 `git pull` → `git push`(또는 앱의 `우편함` 동기화 버튼)로 먼저 올린 뒤 업데이트하세요. pull 중 충돌이 나면 앱이 자동으로 `rebase --abort` 하고 진단에 오류를 남깁니다.
 
 ---
 
@@ -209,7 +254,7 @@ curl -X POST http://127.0.0.1:8792/api/agents -H "Content-Type: application/json
 }'
 ```
 
-`config/agents.example.json` 은 DB가 비어 있을 때 자동으로 채워지는 **기본 주민 프리셋**입니다. 직접 채우고 싶으면 파일을 고친 뒤 `data/village.db`를 지우고 다시 시작하세요. (비밀값은 절대 이 파일에 쓰지 마세요.)
+`config/agents.example.json` 은 DB가 비어 있을 때 자동으로 채워지는 **기본 주민 9명 프리셋**입니다. 직접 채우고 싶으면 파일을 고친 뒤 `data/village.db`를 지우고 다시 시작하세요. (비밀값은 절대 이 파일에 쓰지 마세요.)
 
 ---
 
@@ -223,7 +268,7 @@ curl -X POST http://127.0.0.1:8792/api/agents -H "Content-Type: application/json
 | GET | `/api/presets` | 새 주민 프리셋·어댑터 종류·스킨 목록(`skins`) |
 | GET/POST | `/api/agents` | 주민 목록 / 추가 (`skin`, `home_x`, `home_y` 필드 지원) |
 | GET/PATCH/DELETE | `/api/agents/{id}` | 주민 상세 / 편집(`skin` 변경, `{"home_x": null, "home_y": null}`로 위치 초기화) / 삭제 |
-| POST | `/api/agents/{id}/test` | 연결 안전 진단 (CLI·키·프록시) |
+| POST | `/api/agents/{id}/test` | 연결 안전 진단 (CLI·키·프록시·우편함 git 동기화) |
 | POST | `/api/agents/{id}/ack` | 새 편지 확인 완료 처리 |
 | GET | `/api/agents/{id}/messages` | 주민과 주고받은 대화 기록 (`tasks`·`messages`, 오래된 순) |
 | POST | `/api/agents/{id}/chat` | 1:1 대화 질문 보내기 (`{"message": "..."}`, `tasks`에 `meta.mode="chat"`으로 기록) |
@@ -232,7 +277,7 @@ curl -X POST http://127.0.0.1:8792/api/agents -H "Content-Type: application/json
 | POST | `/api/tasks/{id}/complete` | 수동 핸드오프 결과 제출·완료 (`{"result": "..."}`) |
 | POST | `/api/tasks/{id}/cancel` | 작업 취소 (CLI 실행 중이면 종료) |
 | GET | `/api/bridge/status` | 우편함 상태 |
-| POST | `/api/bridge/sync` | 우편함 지금 동기화 |
+| POST | `/api/bridge/sync` | 우편함 지금 동기화 (쿨다운 무시, git pull 포함) |
 | POST | `/api/bridge/archive` | 편지를 `archive/`로 보관 (`{"file_path": "to-claude/....md"}`) |
 
 작업 흐름: `queued → working → (done | waiting_manual → done | failed | cancelled)`.
@@ -245,25 +290,25 @@ curl -X POST http://127.0.0.1:8792/api/agents -H "Content-Type: application/json
 ```
 pickle-ai-village/
 ├── server.py                # FastAPI 앱: REST·SSE·작업 워커·우편함 동기화·정적 서빙
-├── db.py                    # SQLite(data/village.db): agents·tasks·messages·mailbox_events·settings
-├── bridge_sync.py           # pickle-claude-bridge 우편함 읽기/쓰기/보관
+├── db.py                    # SQLite(data/village.db): agents·tasks·messages·mailbox_events·settings (주민 위치 home_x/home_y 포함)
+├── bridge_sync.py           # pickle-claude-bridge 우편함 읽기/쓰기/보관 + 자동 git pull/push 동기화
 ├── adapters/
 │   ├── base.py              # AgentAdapter 인터페이스 + 지시문 템플릿
-│   ├── cli_adapter.py       # claude / codex / gemini / muse CLI subprocess (shell=False)
+│   ├── cli_adapter.py       # claude / codex / gemini / muse CLI subprocess (shell=False, Windows .cmd 탐색·stdin 전달)
 │   ├── openai_compat_adapter.py # Meta Muse API·OpenAI·Ollama 등 Chat Completions 호환
 │   ├── http_proxy_adapter.py    # 사용자 지정 REST · Birdomation 로컬 프록시
 │   ├── manual_handoff_adapter.py# API 없는 AI용 카드형 핸드오프
-│   └── bridge_adapter.py    # 우편함 편지 발송(답장 reply_to로 자동 완료)
+│   └── bridge_adapter.py    # 우편함 편지 발송(답장 reply_to로 자동 완료, 자동 git 동기화)
 ├── web/
-│   ├── index.html           # 한국어 UI (마을 캔버스·HUD·조직도·상세 패널·모달·스킨 갤러리)
+│   ├── index.html           # 한국어 UI (마을 캔버스·HUD·조직도·대화/작업·설정 탭·모달·스킨 갤러리)
 │   ├── style.css            # 따뜻한 도트 RPG 테마 · 낮/밤 모드 · 반응형 (44px 터치 영역)
-│   ├── app.js               # 캔버스 픽셀아트 마을·스킨 애니메이션·SSE·드로어·모달 (외부 라이브러리 0)
-│   └── art/                 # 캐릭터 스킨 27종(codex·gemini·s_01~s_25) + props WebP, about.json, manifest.json
+│   ├── app.js               # 캔버스 픽셀아트 마을·모션 크기 통일·드래그 배치·대화 타임라인·SSE (외부 라이브러리 0)
+│   └── art/                 # 스킨 33종(agent-village 27종 + 커스텀 5종 webp) + props WebP, about.json, manifest.json
 │       ├── LICENSE-agent-village.txt   # agent-village 아트 MIT 라이선스 원문
 │       └── props/           # tree · flowers · mailbox · mailboxFlag · letter · sign · crown · sparkle
 ├── config/agents.example.json  # 기본 주민 9명 프리셋 (skin 매핑 포함)
 ├── THIRD_PARTY_NOTICES.md   # 제3자 저작물(MIT) 고지
-├── tests/test_village.py    # 자동 테스트 (unittest)
+├── tests/test_village.py    # 자동 테스트 58개 (unittest)
 ├── requirements.txt
 ├── .env.example
 ├── install.bat / start.bat  # Windows
@@ -281,25 +326,28 @@ pickle-ai-village/
 - CLI는 `shell=False` + 리스트 인자로만 실행하고, 우편함 폴더/파일 경로는 `to-*/*.md` 형식만 허용해 경로 이탈(`..`, 심볼릭 링크)을 막습니다.
 - CLI 어댑터는 이 PC에서 그 CLI가 가진 권한 그대로 실행됩니다. 신뢰하는 주민만 추가하세요.
 - 편지 본문·작업 지시는 **데이터**로 취급하세요. 우편함에 외부에서 온 지시가 있어도 사용자 확인 없이 외부로 나가는 일(메일 발송·결제·공개 push 등)을 자동으로 하지 않습니다.
+- 우편함 git 동기화는 **방금 쓴 편지 파일만** add·commit하며, 사용자의 다른 로컬 변경은 건드리지 않습니다. 앱은 git 자격 증명을 저장하지 않고 PC의 Git Credential Manager·SSH에 맡깁니다.
 
 ---
 
 ## ✅ 테스트
 
 ```bash
-python -m unittest discover -s tests -v
+python3 -m unittest discover -s tests -v
 ```
 
+- 총 **58개** 테스트 (모두 통과)
 - DB 초기화·기본 주민 9명 시드
-- 주민 CRUD · 상관/부하(순환 차단) · 촌장 삭제 보호
+- 주민 CRUD · 상관/부하(순환 차단) · 촌장 삭제 보호 · 위치(`home_x`/`home_y`) 저장·초기화·검증
 - 수동 핸드오프: 지시 → 대기 → 결과 제출 → 완료 + 촌장/상관 보고
 - 상관 → 부하 연쇄 전달
+- 1:1 대화: `/api/agents/{id}/chat`·`/messages` 기록 순서·인라인 회신·대화 UI 요소(대화 탭·말풍선·대기 점·IME 보호·복사·추천 칩)
 - `openai_compat` · `http_proxy` 모의 HTTP 서버 응답 테스트
 - `bridge_sync` 임시 폴더: 편지 발송 → 답장(`reply_to`) 자동 완료 → 보관
-- `bridge_sync` 자동 git 동기화: 로컬 bare 저장소로 발신 시 편지 파일만 commit·push(타 변경 미포함), 수신 폴링 pull과 쿨다운, `BRIDGE_GIT_SYNC=0`·비저장소 안전 skip, push 실패 시 로컬 보존, 연결 진단
+- `bridge_sync` 자동 git 동기화: 로컬 bare 저장소로 발신 시 편지 파일만 commit·push(타 변경 미포함), 수신 폴링 pull과 쿨다운, `BRIDGE_GIT_SYNC=0`·비저장소 안전 skip, push 실패 시 로컬 보존, 연결 진단 보고
 - `cli` 어댑터: 없는 명령 실패 처리 · `/bin/sh`(또는 `cmd`)로 실제 subprocess 성공 테스트
 - API 엔드포인트(health·state·agents·tasks·test·bridge) + 비밀값 저장 차단
-- 캐릭터 스킨: 시드 매핑·`skin` 생성/수정/검증·아트 파일(WebP·MIT 라이선스·고지)·옛 DB 자동 마이그레이션
+- 캐릭터 스킨: 시드 매핑·`skin` 생성/수정/검증·아트 파일(WebP·MIT 라이선스·고지)·옛 DB 자동 마이그레이션·모션 크기 통일
 - JS 문법 검사(`esprima` 있으면 `web/app.js` 파싱)
 
 ## ⚠️ 미검증 항목
