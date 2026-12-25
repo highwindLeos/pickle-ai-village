@@ -26,35 +26,69 @@ def _as_args(raw) -> list[str]:
     return []
 
 
+def _resolve_executable(cmd: str) -> str | None:
+    """PATH 및 Windows 흔한 설치 경로에서 CLI 실행 파일을 찾는다."""
+    found = shutil.which(cmd)
+    if found:
+        return found
+    if os.name == "nt" and not os.path.isabs(cmd):
+        base = Path(cmd).stem
+        candidates = []
+        appdata = os.environ.get("APPDATA")
+        local_appdata = os.environ.get("LOCALAPPDATA")
+        userprofile = os.environ.get("USERPROFILE")
+        if appdata:
+            candidates.append(Path(appdata) / "npm" / f"{base}.cmd")
+        if userprofile:
+            candidates.append(Path(userprofile) / ".local" / "bin" / f"{base}.exe")
+            candidates.append(Path(userprofile) / ".npm-global" / f"{base}.cmd")
+        if local_appdata:
+            candidates.append(Path(local_appdata) / "Programs" / base / f"{base}.exe")
+        for cand in candidates:
+            if cand.is_file():
+                return str(cand)
+    return None
+
+
 class CliAdapter(AgentAdapter):
     type_name = "cli"
 
     def _command(self) -> str:
         return str(self.config.get("command") or "").strip()
 
-    def _build_args(self, prompt: str) -> tuple[list[str], str | None]:
+    def _build_args(self, prompt: str, resolved: str | None = None) -> tuple[list[str], str | None]:
         cmd = self._command()
+        exe = resolved or cmd
         args = _as_args(self.config.get("args"))
         has_placeholder = any("{prompt}" in a for a in args)
+        # Windows .cmd/.bat 래퍼는 줄바꿈·한글·따옴표가 든 인자를 잘라먹거나 깨뜨릴 수 있어 stdin으로 넘긴다.
+        is_win_shim = os.name == "nt" and exe.lower().endswith((".cmd", ".bat"))
+        if has_placeholder and is_win_shim and any("\n" in prompt or '"' in prompt for _ in [0]):
+            stem = Path(exe).stem.lower()
+            if stem in ("claude", "gemini"):
+                return [exe, *[a for a in args if a != "{prompt}"]], prompt
+            if stem == "codex":
+                return [exe, *["-" if a == "{prompt}" else a for a in args]], prompt
         if has_placeholder:
             args = [a.replace("{prompt}", prompt) for a in args]
             stdin_text = None
         else:
             stdin_text = prompt
-        return [cmd, *args], stdin_text
+        return [exe, *args], stdin_text
 
     def run(self, task: dict, context: dict) -> AdapterResult:
         cmd = self._command()
         if not cmd:
             return AdapterResult(status="failed", error="CLI 명령(command)이 설정되지 않았어요.")
-        if not shutil.which(cmd):
+        resolved = _resolve_executable(cmd)
+        if not resolved:
             return AdapterResult(
                 status="failed",
                 error=f"'{cmd}' 명령을 찾을 수 없어요. 이 PC에 설치되어 있고 PATH에 있는지 확인해 주세요.",
             )
 
         prompt = compose_prompt(task, self.agent)
-        argv, stdin_text = self._build_args(prompt)
+        argv, stdin_text = self._build_args(prompt, resolved=resolved)
         timeout_s = float(self.config.get("timeout_s") or 300)
         cwd = str(self.config.get("cwd") or "").strip() or None
         if cwd and not Path(cwd).expanduser().is_dir():
@@ -125,16 +159,18 @@ class CliAdapter(AgentAdapter):
         checks = []
         if not cmd:
             return {"ok": False, "summary": "CLI 명령이 비어 있어요.", "checks": [{"name": "명령", "ok": False, "detail": "command 미설정"}]}
-        path = shutil.which(cmd)
+        path = _resolve_executable(cmd)
         checks.append({"name": "설치(PATH)", "ok": bool(path), "detail": path or f"'{cmd}'를 찾을 수 없음"})
         version = ""
         if path:
             try:
                 out = subprocess.run(
-                    [cmd, "--version"],
+                    [path, "--version"],
                     shell=False,
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=8,
                     env=os.environ.copy(),
                 )
