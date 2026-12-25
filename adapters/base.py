@@ -5,7 +5,9 @@
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
+from pathlib import Path
 
 
 @dataclass
@@ -64,3 +66,158 @@ def truncate_output(text: str, limit: int = 20000) -> str:
     if len(t) <= limit:
         return t
     return t[: limit - 40] + f"\n… (생략 {len(t) - limit + 40}자) …\n" + t[-24:]
+
+
+# ---------------------------------------------------------------- 사용량 추정·분류
+
+
+def estimate_tokens(text: str) -> int:
+    """문자 수 기반 근사 토큰 추정 (약 3자 ≈ 1토큰). 공식 수치가 아니다."""
+    t = text or ""
+    if not t:
+        return 0
+    return int(math.ceil(len(t) / 3))
+
+
+def cli_stem(command: str) -> str:
+    """CLI 명령(경로 포함 가능)의 실행 파일 이름(소문자 stem)."""
+    s = str(command or "").strip()
+    if not s:
+        return ""
+    return Path(s.replace("\\", "/")).stem.lower()
+
+
+def classify_quota_error(text: str) -> str | None:
+    """오류 문구에서 크레딧 부족(credit_low) · 사용 한도(rate_limit)를 자동 분류한다."""
+    t = (text or "").lower()
+    if not t:
+        return None
+    credit_markers = (
+        "credit balance is too low",
+        "credit balance",
+        "credit_low",
+        "insufficient_quota",
+        "insufficient quota",
+        "insufficient credit",
+        "insufficient balance",
+        "out of credits",
+        "add credits",
+        "billing hard limit",
+        "payment required",
+    )
+    if any(m in t for m in credit_markers):
+        return "credit_low"
+    rate_markers = (
+        "rate limit",
+        "rate_limit",
+        "ratelimit",
+        "too many requests",
+        "quota exceeded",
+        "quota_exceeded",
+        "exceeded quota",
+        "resource_exhausted",
+        "throttl",
+        "429",
+    )
+    if any(m in t for m in rate_markers):
+        return "rate_limit"
+    return None
+
+
+def classify_api_quota_error(status_code: int, body: str) -> str | None:
+    """API 오류 응답(상태코드 + 본문)에서 quota_error 코드를 분류한다."""
+    code = classify_quota_error(body or "")
+    if code:
+        return code
+    if status_code == 402:
+        return "credit_low"
+    if status_code == 429:
+        return "rate_limit"
+    return None
+
+
+def _to_int_or_none(value):
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        s = str(value).strip().replace(",", "")
+        if not s:
+            return None
+        return int(float(s))
+    except (TypeError, ValueError):
+        return None
+
+
+def _header_str(value):
+    if value is None:
+        return None
+    s = str(value).strip()
+    return s or None
+
+
+def _header_map(headers) -> dict:
+    out: dict = {}
+    if not headers:
+        return out
+    try:
+        items = list(headers.items())
+    except Exception:
+        items = []
+    for k, v in items:
+        out[str(k).strip().lower()] = v
+    return out
+
+
+def parse_rate_limit_headers(headers) -> dict:
+    """응답 헤더의 x-ratelimit-* 값(존재하는 것만)을 정리한다."""
+    h = _header_map(headers)
+    return {
+        "quota_remaining": _to_int_or_none(h.get("x-ratelimit-remaining-tokens", h.get("x-ratelimit-remaining"))),
+        "quota_limit": _to_int_or_none(h.get("x-ratelimit-limit-tokens", h.get("x-ratelimit-limit"))),
+        "quota_reset": _header_str(h.get("x-ratelimit-reset-tokens", h.get("x-ratelimit-reset"))),
+        "quota_remaining_requests": _to_int_or_none(h.get("x-ratelimit-remaining-requests")),
+        "quota_limit_requests": _to_int_or_none(h.get("x-ratelimit-limit-requests")),
+        "quota_reset_requests": _header_str(h.get("x-ratelimit-reset-requests")),
+    }
+
+
+def build_usage_record(*, model: str = "", prompt_text: str = "", completion_text: str = "", usage=None,
+                       is_estimated: bool = False, quota: dict | None = None, quota_error: str | None = None) -> dict:
+    """실행 1건의 사용량 기록(usage_logs 행)을 만든다.
+
+    API가 실제 토큰 수를 주면 실측(is_estimated=False), 없으면 글자 수로 추정(is_estimated=True).
+    """
+    u = usage if isinstance(usage, dict) else {}
+    prompt_t = _to_int_or_none(u.get("prompt_tokens"))
+    if prompt_t is None:
+        prompt_t = _to_int_or_none(u.get("input_tokens"))
+    completion_t = _to_int_or_none(u.get("completion_tokens"))
+    if completion_t is None:
+        completion_t = _to_int_or_none(u.get("output_tokens"))
+    total_t = _to_int_or_none(u.get("total_tokens"))
+    estimated = bool(is_estimated)
+    if prompt_t is None and completion_t is None and total_t is None:
+        prompt_t = estimate_tokens(prompt_text)
+        completion_t = estimate_tokens(completion_text)
+        total_t = prompt_t + completion_t
+        estimated = True
+    else:
+        prompt_t = prompt_t or 0
+        completion_t = completion_t or 0
+        if total_t is None:
+            total_t = prompt_t + completion_t
+    q = quota if isinstance(quota, dict) else {}
+    return {
+        "model": str(model or ""),
+        "prompt_tokens": max(0, int(prompt_t)),
+        "completion_tokens": max(0, int(completion_t)),
+        "total_tokens": max(0, int(total_t)),
+        "is_estimated": estimated,
+        "quota_remaining": q.get("quota_remaining"),
+        "quota_limit": q.get("quota_limit"),
+        "quota_reset": q.get("quota_reset"),
+        "quota_remaining_requests": q.get("quota_remaining_requests"),
+        "quota_limit_requests": q.get("quota_limit_requests"),
+        "quota_reset_requests": q.get("quota_reset_requests"),
+        "quota_error": quota_error or None,
+    }

@@ -10,7 +10,16 @@ import os
 
 import httpx
 
-from .base import AdapterResult, AgentAdapter, compose_prompt, sanitize_error, truncate_output
+from .base import (
+    AdapterResult,
+    AgentAdapter,
+    build_usage_record,
+    classify_api_quota_error,
+    compose_prompt,
+    parse_rate_limit_headers,
+    sanitize_error,
+    truncate_output,
+)
 
 DEFAULT_SYSTEM_PROMPT = (
     "당신은 '피클 AI 마을'의 주민 '{name}'({role})입니다. "
@@ -94,7 +103,16 @@ class OpenAICompatAdapter(AgentAdapter):
 
         if resp.status_code >= 400:
             msg = _mask(resp.text[:300], api_key)
-            return AdapterResult(status="failed", error=f"API 오류 {resp.status_code}: {sanitize_error(msg)}")
+            quota = parse_rate_limit_headers(resp.headers)
+            quota_error = classify_api_quota_error(resp.status_code, resp.text[:500])
+            record = build_usage_record(
+                model=model, prompt_text=prompt, completion_text="", quota=quota, quota_error=quota_error,
+            )
+            return AdapterResult(
+                status="failed",
+                error=f"API 오류 {resp.status_code}: {sanitize_error(msg)}",
+                meta={"usage_record": record, "quota_error": quota_error},
+            )
         try:
             data = resp.json()
             content = data["choices"][0]["message"]["content"]
@@ -105,10 +123,16 @@ class OpenAICompatAdapter(AgentAdapter):
             return AdapterResult(status="failed", error=f"응답 형식을 해석하지 못했어요: {sanitize_error(resp.text[:240])}")
 
         usage = data.get("usage") if isinstance(data, dict) else None
+        model_used = data.get("model", model) if isinstance(data, dict) else model
+        # 응답 헤더의 x-ratelimit-* (있을 때만) + usage 토큰(없으면 글자수 추정) 기록
+        quota = parse_rate_limit_headers(resp.headers)
+        record = build_usage_record(
+            model=str(model_used or model), prompt_text=prompt, completion_text=content, usage=usage, quota=quota,
+        )
         return AdapterResult(
             status="done",
             output=truncate_output(content or "(빈 응답)"),
-            meta={"model": data.get("model", model) if isinstance(data, dict) else model, "usage": usage or {}},
+            meta={"model": model_used, "usage": usage or {}, "usage_record": record, "rate_limit": quota},
         )
 
     def diagnose(self, context: dict) -> dict:

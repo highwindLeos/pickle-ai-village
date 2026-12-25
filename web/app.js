@@ -85,7 +85,9 @@
     send: '<path d="M21 3 3 10.5l7 2.5 2.5 7z"/><path d="m10 13 5-5"/>',
     inbox: '<path d="M4 13l2.5-7h11L20 13v5H4z"/><path d="M4 13h5l1.5 2.5h3L15 13h5"/>',
     outbox: '<path d="M4 13l2.5-7h11L20 13v5H4z"/><path d="M4 13h5l1.5 2.5h3L15 13h5"/>',
-    refresh: '<path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M4 20v-5h5"/>'
+    refresh: '<path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M4 20v-5h5"/>',
+    chip: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+    chart: '<path d="M4 19V11M10 19V5M16 19v-6"/><path d="M3 19.5h18"/>'
   };
   function ico(name) {
     return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + (ICON_PATHS[name] || '') + '</svg>';
@@ -114,6 +116,7 @@
     selectedId: null, drawerOpen: false, drawerHash: null, drawerTab: 'chat',
     diag: {}, drafts: {}, taskSignatures: {}, historySignatures: {}, chatSignatures: {}, chat: {},
     chatSending: false, chatForceScroll: false,
+    usage: {}, usageSig: {}, usageCardSig: {}, modelCardSig: {}, modelDraft: {},
     modal: null, sseOk: false,
     theme: 'day', panelsHidden: false, orgOpen: false,
     letters: [], bossIds: {}, hasMail: false,
@@ -2232,6 +2235,262 @@
     hydratePortraits(box);
   }
 
+  // ============================================================ 사용량 · 잔여량 & 모델
+  var MODEL_CUSTOM = '__custom__';
+
+  function fmtInt(n) {
+    n = Math.round(Number(n) || 0);
+    var s = String(Math.abs(n));
+    var out = '';
+    while (s.length > 3) { out = ',' + s.slice(-3) + out; s = s.slice(0, -3); }
+    return (n < 0 ? '-' : '') + s + out;
+  }
+  function fmtTok(n) {
+    n = Number(n) || 0;
+    if (n >= 1000000) return (n / 1000000).toFixed(n >= 10000000 ? 0 : 1) + 'M';
+    if (n >= 1000) return (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k';
+    return String(n);
+  }
+
+  function modelDisplay(agent) {
+    var mi = (agent && agent.model_info) || null;
+    if (mi && mi.display) return mi.display;
+    var t = agent && agent.adapter_type;
+    var cur = agent && agent.config ? String(agent.config.model || '').trim() : '';
+    if (t === 'bridge' || t === 'manual_handoff' || t === 'http_proxy') return cur || '서비스 기본';
+    if (t === 'cli' || t === 'openai_compat') return cur || '기본 모델';
+    return cur || '서비스 기본';
+  }
+
+  function modelHint(agent) {
+    var mi = (agent && agent.model_info) || {};
+    var t = agent && agent.adapter_type;
+    if (mi.provider === 'claude-code') return '대화를 보낼 때 claude CLI에 --model 플래그로 전달돼요. "기본 · CLI 설정"은 claude CLI 자체 설정 모델을 써요.';
+    if (mi.provider === 'codex') return '대화를 보낼 때 codex exec -m <모델>로 전달돼요. "기본 · CLI 설정"은 codex CLI 자체 설정 모델을 써요.';
+    if (mi.provider === 'gemini') return '대화를 보낼 때 gemini CLI에 -m <모델>로 전달돼요. "기본 · CLI 설정"은 gemini CLI 자체 설정 모델을 써요.';
+    if (mi.provider === 'meta-muse') return 'Meta Muse API 요청의 model 값으로 전달돼요.';
+    if (t === 'openai_compat') return 'OpenAI 호환 API 요청의 model 값으로 전달돼요.';
+    return '대화를 보낼 때 이 모델 이름이 사용돼요.';
+  }
+
+  function usageChipHtml(agent) {
+    var s = (agent && agent.usage_summary) || {};
+    var calls = Number(s.today_calls) || 0;
+    var tokens = Number(s.today_tokens) || 0;
+    var err = s.quota_error || '';
+    var cls = 'usage-chip';
+    var label, title;
+    if (err === 'credit_low') {
+      cls += ' warn danger';
+      label = ico('needs') + ' 크레딧 부족';
+      title = '마지막 호출에서 크레딧 부족 오류가 났어요 — 오늘 ' + calls + '회 · ' + fmtInt(tokens) + ' tok';
+    } else if (err === 'rate_limit') {
+      cls += ' warn';
+      label = ico('needs') + ' 한도 주의';
+      title = '마지막 호출에서 사용 한도(rate limit) 오류가 났어요 — 오늘 ' + calls + '회 · ' + fmtInt(tokens) + ' tok';
+    } else if (calls > 0) {
+      label = '오늘 ' + calls + '회 · ' + fmtTok(tokens) + ' tok';
+      title = '오늘 호출 ' + calls + '회 · 토큰 ' + fmtInt(tokens) + ' (실측 ' + fmtInt(s.today_measured_tokens) + ' · 추정 ' + fmtInt(s.today_estimated_tokens) + ')';
+    } else {
+      label = '오늘 0회';
+      title = '오늘 기록된 사용량이 없어요. 대화를 보내면 여기에 쌓여요.';
+    }
+    return '<button type="button" class="' + cls + '" data-act="open-usage" title="' + esc(title) + '">' + label + '</button>';
+  }
+
+  function ensureUsage(agent) {
+    if (!agent) return;
+    var sig = JSON.stringify([agent.usage_summary || null, (agent.model_info && agent.model_info.current) || (agent.config && agent.config.model) || '']);
+    if (state.usage[agent.id] && state.usageSig[agent.id] === sig) return;
+    state.usageSig[agent.id] = sig;
+    var id = agent.id;
+    api('/api/agents/' + encodeURIComponent(id) + '/usage').then(function (data) {
+      if (!data || state.usageSig[id] !== sig) return;
+      state.usage[id] = data;
+      if (state.selectedId === id) renderUsageSection(selectedAgent());
+    }).catch(function () { /* 사용량 조회 실패는 조용히 무시 */ });
+  }
+
+  function quotaBarHtml(label, remaining, limit, reset, unit) {
+    var rem = Number(remaining) || 0, lim = Number(limit) || 0;
+    var pct = lim > 0 ? Math.max(0, Math.min(100, Math.round((rem / lim) * 100))) : 0;
+    var cls = pct <= 10 ? ' low' : (pct <= 25 ? ' warn' : '');
+    return '<div class="quota-row">' +
+      '<div class="quota-head"><span>' + esc(label) + '</span><span>' + fmtInt(rem) + ' / ' + fmtInt(lim) + esc(unit || '') + ' (' + pct + '%)</span></div>' +
+      '<div class="quota-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '"><span class="quota-fill' + cls + '" style="width:' + pct + '%"></span></div>' +
+      (reset ? '<div class="quota-reset muted">리셋: ' + esc(reset) + '</div>' : '') +
+    '</div>';
+  }
+
+  function usageCardHtml(agent, u) {
+    var t = u.today || {};
+    var tot = u.total || {};
+    var html = '';
+    if (agent.adapter_type === 'manual_handoff' || agent.adapter_type === 'bridge' || agent.adapter_type === 'http_proxy') {
+      html += '<p class="hint usage-adapter-note">이 주민의 어댑터(' + esc(ADAPTER_LABEL[agent.adapter_type] || agent.adapter_type) + ')는 호출 토큰과 잔여량을 자동으로 기록하지 않아요.</p>';
+    }
+    html += '<div class="usage-grid">' +
+      '<div class="usage-stat"><span class="usage-k">오늘</span><b>' + fmtInt(t.calls || 0) + '회</b><span class="usage-sub">' + fmtInt(t.total_tokens || 0) + ' tok</span></div>' +
+      '<div class="usage-stat"><span class="usage-k">누적</span><b>' + fmtInt(tot.calls || 0) + '회</b><span class="usage-sub">' + fmtInt(tot.total_tokens || 0) + ' tok</span></div>' +
+    '</div>';
+    if ((tot.calls || 0) > 0) {
+      html += '<div class="usage-split">' +
+        '<span class="usage-tag measured" title="API 응답의 usage 값으로 확인된 실측 토큰">실측 ' + fmtInt(tot.measured_tokens || 0) + ' tok</span>' +
+        '<span class="usage-tag est" title="CLI는 글자 수(÷3)로 추정한 근사치">추정 ' + fmtInt(tot.estimated_tokens || 0) + ' tok</span>' +
+      '</div>' +
+      '<div class="usage-detail muted">누적 입력 ' + fmtInt(tot.prompt_tokens || 0) + ' · 출력 ' + fmtInt(tot.completion_tokens || 0) + ' tok</div>';
+      if ((tot.estimated_tokens || 0) > 0) {
+        html += '<p class="hint">추정 토큰은 CLI에 공식 사용량 API가 없어 입력·출력 글자 수(÷3)로 계산한 근사치예요. 정확한 수치는 공식 페이지에서 확인하세요.</p>';
+      }
+    }
+
+    var q = u.recent_quota;
+    var hasQuota = false;
+    html += '<div class="usage-quota">';
+    if (q) {
+      if (q.quota_remaining != null && q.quota_limit != null && Number(q.quota_limit) > 0) {
+        hasQuota = true;
+        html += quotaBarHtml('토큰 잔여량 (API 응답 헤더)', q.quota_remaining, q.quota_limit, q.quota_reset, ' tok');
+      }
+      if (q.quota_remaining_requests != null && q.quota_limit_requests != null && Number(q.quota_limit_requests) > 0) {
+        hasQuota = true;
+        html += quotaBarHtml('요청 잔여량 (API 응답 헤더)', q.quota_remaining_requests, q.quota_limit_requests, q.quota_reset_requests, '회');
+      }
+      if (!hasQuota) {
+        var parts = [];
+        if (q.quota_remaining != null) parts.push('토큰 잔여 ' + fmtInt(q.quota_remaining) + ' tok');
+        if (q.quota_remaining_requests != null) parts.push('요청 잔여 ' + fmtInt(q.quota_remaining_requests) + '회');
+        if (q.quota_reset) parts.push('리셋 ' + q.quota_reset);
+        if (parts.length) {
+          hasQuota = true;
+          html += '<div class="quota-row"><div class="quota-head"><span>API가 알려준 잔여량</span><span>' + esc(parts.join(' · ')) + '</span></div></div>';
+        }
+      }
+      if (hasQuota && q.at) {
+        html += '<div class="quota-at muted">마지막 확인: ' + esc(fmtDateTime(q.at)) + (q.model ? ' · ' + esc(q.model) : '') + '</div>';
+      }
+    }
+    if (!hasQuota) {
+      html += '<div class="usage-quota-none"><b>API에서 잔여 크레딧 미제공 — 공식 페이지에서 확인</b></div>';
+    }
+    html += '</div>';
+
+    if (u.quota_error && u.quota_error.code) {
+      var code = u.quota_error.code;
+      var codeText = code === 'credit_low' ? '크레딧 부족 (credit_low)' : (code === 'rate_limit' ? '사용 한도 초과 (rate_limit)' : code);
+      html += '<div class="usage-alert ' + (code === 'credit_low' ? 'danger' : 'warn') + '">' + ico('needs') + ' 마지막 호출 오류: <b>' + esc(codeText) + '</b>' +
+        (u.quota_error.at ? ' · ' + esc(fmtDateTime(u.quota_error.at)) : '') + '</div>';
+    }
+
+    var urls = u.usage_urls || [];
+    if (urls.length) {
+      html += '<div class="usage-links"><span class="usage-links-cap">공식 사용량 확인</span>' +
+        urls.map(function (x) {
+          return '<a class="btn small usage-link" href="' + esc(x.url) + '" target="_blank" rel="noopener">' + ico('open') + ' ' + esc(x.label) + '</a>';
+        }).join('') + '</div>';
+    } else {
+      html += '<p class="hint">이 주민은 공식 사용량 확인 페이지 링크가 없어요 — 연결된 AI 서비스의 콘솔·설정에서 직접 확인해 주세요.</p>';
+    }
+    return html;
+  }
+
+  function renderUsageSection(agent) {
+    var box = $('#usage-card');
+    if (!box || !agent) return;
+    var u = state.usage[agent.id];
+    var sig = JSON.stringify([u || null, agent.usage_summary || null, agent.adapter_type, agent.model_info || null]);
+    if (state.usageCardSig[agent.id] === sig) return;
+    state.usageCardSig[agent.id] = sig;
+    if (!u) {
+      box.innerHTML = '<div class="usage-loading muted">사용량을 불러오는 중…</div>';
+      return;
+    }
+    box.innerHTML = usageCardHtml(agent, u);
+  }
+
+  function renderModelSection(agent) {
+    var box = $('#model-card');
+    if (!box || !agent) return;
+    var mi = agent.model_info;
+    if (!mi) {
+      var curFallback = (agent.config && agent.config.model) || '';
+      mi = {
+        provider: '', current: curFallback,
+        model_selectable: agent.adapter_type === 'cli' || agent.adapter_type === 'openai_compat',
+        presets: [], display: modelDisplay(agent)
+      };
+    }
+    var sig = JSON.stringify([mi.provider, mi.current, mi.model_selectable, mi.presets, mi.display, agent.adapter_type]);
+    if (state.modelCardSig[agent.id] === sig) return;
+    state.modelCardSig[agent.id] = sig;
+
+    if (!mi.model_selectable) {
+      box.innerHTML = '<div class="model-static"><div class="kv"><span class="k">모델</span><span class="v">' + esc(mi.display || '서비스 기본') + '</span></div>' +
+        '<p class="hint">이 주민은 서비스 기본 모델을 사용해요 (모델 선택 대상이 아니에요).</p></div>';
+      return;
+    }
+    var presets = Array.isArray(mi.presets) ? mi.presets : [];
+    var draft = state.modelDraft[agent.id];
+    var cur = mi.current || '';
+    var custom = !presets.length || !presets.some(function (p) { return p.value === cur; });
+    var choice = custom ? MODEL_CUSTOM : cur;
+    if (draft) { choice = draft.choice; custom = choice === MODEL_CUSTOM; }
+    var customText = (draft && draft.choice === MODEL_CUSTOM) ? draft.text : (custom ? cur : '');
+    var opts = presets.map(function (p) {
+      return '<option value="' + esc(p.value) + '"' + (choice === p.value ? ' selected' : '') + '>' + esc(p.label || p.value || '기본') + '</option>';
+    }).join('');
+    opts += '<option value="' + MODEL_CUSTOM + '"' + (choice === MODEL_CUSTOM ? ' selected' : '') + '>직접 입력...</option>';
+    box.innerHTML =
+      '<div class="model-form">' +
+        '<label class="model-label">AI 모델' +
+          '<select data-model="select">' + opts + '</select>' +
+        '</label>' +
+        '<label class="model-label' + (custom ? '' : ' hidden') + '" data-model="custom-wrap">직접 입력 모델 이름' +
+          '<input type="text" data-model="custom" maxlength="120" placeholder="예: claude-sonnet-4-5" value="' + esc(customText) + '">' +
+        '</label>' +
+        '<div class="model-actions">' +
+          '<button type="button" class="btn small primary" data-act="save-model">' + ico('check') + ' 저장</button>' +
+          '<span class="muted">현재: ' + esc(mi.display || '기본 모델') + '</span>' +
+        '</div>' +
+        '<p class="hint">' + esc(modelHint(agent)) + '</p>' +
+      '</div>';
+  }
+
+  function saveModel(agent) {
+    var box = $('#model-card');
+    if (!box || !agent) return;
+    var sel = box.querySelector('[data-model="select"]');
+    var inp = box.querySelector('[data-model="custom"]');
+    if (!sel) return;
+    var choice = sel.value;
+    var value;
+    if (choice === MODEL_CUSTOM) {
+      value = inp && inp.value ? inp.value.trim() : '';
+      if (!value) { toast('모델 이름을 입력해 주세요.', true); if (inp && inp.focus) inp.focus(); return; }
+    } else {
+      value = choice;
+    }
+    var cfg = clone(agent.config || {});
+    if (value) cfg.model = value; else delete cfg.model;
+    var btn = box.querySelector('[data-act="save-model"]');
+    if (btn) btn.disabled = true;
+    api('/api/agents/' + encodeURIComponent(agent.id), { method: 'PATCH', body: { config: cfg } })
+      .then(function (updated) {
+        delete state.modelDraft[agent.id];
+        var a = findAgent(agent.id);
+        if (a) {
+          a.config = (updated && updated.config) ? updated.config : cfg;
+          if (updated && updated.model_info) a.model_info = updated.model_info;
+        }
+        state.drawerHash = null;
+        state.usageSig[agent.id] = null;
+        toast('모델을 저장했어요: ' + modelDisplay(a || agent));
+        refresh();
+        if (state.drawerOpen && state.selectedId === agent.id) renderDrawerLive();
+      })
+      .catch(function (e) { if (btn) btn.disabled = false; toast(e.message, true); });
+  }
+
   // ============================================================ 상세 드로어
   function selectedAgent() { return state.selectedId ? findAgent(state.selectedId) : null; }
 
@@ -2249,6 +2508,9 @@
     applyDrawerTabPanels();
     if (prevId !== id) {
       state.chatSignatures[id] = null;
+      state.usageCardSig = {};
+      state.modelCardSig = {};
+      state.modelDraft = {};
       var input = $('#chat-input');
       if (input) input.value = '';
     }
@@ -2272,7 +2534,8 @@
     if (!agent) { closeDrawer(); return; }
     var skin = resolveSkin(agent);
     var hash = JSON.stringify([agent.id, agent.name, agent.role, agent.color, agent.skin, skin, agent.status, agent.adapter_type, agent.config,
-      agent.boss_id, agent.in_village, agent.is_chief, agent.mail_pending, agent.status_detail, agent.home_x, agent.home_y]);
+      agent.boss_id, agent.in_village, agent.is_chief, agent.mail_pending, agent.status_detail, agent.home_x, agent.home_y,
+      agent.usage_summary || null, agent.model_info || null]);
     if (hash !== state.drawerHash) {
       state.drawerHash = hash;
       renderDrawerHead(agent);
@@ -2281,6 +2544,9 @@
       renderDrawerTabs();
       updateChatComposer(agent);
     }
+    ensureUsage(agent);
+    renderUsageSection(agent);
+    renderModelSection(agent);
     renderDrawerActive(agent);
     renderDrawerHistory(agent);
     if (state.drawerTab === 'chat') renderDrawerChat(false);
@@ -2299,6 +2565,8 @@
           '<span class="pill ' + esc(agent.status) + '">' + (STATUS_IND[agent.status] || '') + ' ' + (STATUS_LABEL[agent.status] || esc(agent.status)) + '</span>' +
           '<span class="pill queued">' + esc(ADAPTER_LABEL[agent.adapter_type] || agent.adapter_type) + '</span>' +
           '<span class="pill queued" title="캐릭터 스킨">' + esc(meta.name) + '</span>' +
+          '<span class="pill model-pill" title="현재 AI 모델">' + ico('chip') + ' ' + esc(modelDisplay(agent)) + '</span>' +
+          '<span class="dh-usage">' + usageChipHtml(agent) + '</span>' +
           (agent.in_village ? '' : '<span class="pill cancelled">마을 밖</span>') +
           (boss ? '<span class="pill">상관: ' + esc(boss.name) + '</span>' : '') +
         '</div>' +
@@ -2321,6 +2589,7 @@
     if (t === 'cli') {
       var args = Array.isArray(c.args) ? c.args : [];
       rows.push(['실행 명령', [c.command || '(미설정)'].concat(args).join(' ')]);
+      rows.push(['모델', c.model ? (c.model + ' (CLI 플래그로 자동 전달)') : '기본 모델 (CLI 설정)']);
       rows.push(['작업 폴더', c.cwd || '(현재 폴더)']);
       rows.push(['타임아웃', (c.timeout_s || 300) + '초']);
       if (c.folder) rows.push(['우편함 받는 폴더', c.folder]);
@@ -2332,12 +2601,15 @@
       rows.push(['요청 URL', (c.method || 'POST') + ' ' + (c.url || '(미설정)')]);
       rows.push(['응답 경로', c.response_path || '(본문 전체)']);
       if (c.env_var) rows.push(['토큰 환경변수', c.env_var + ' (.env 값)']);
+      rows.push(['모델', '서비스 기본']);
     } else if (t === 'manual_handoff') {
       rows.push(['대상 앱', c.app_name || agent.name]);
       if (c.app_url) rows.push(['앱 주소', c.app_url]);
+      rows.push(['모델', '서비스 기본']);
     } else if (t === 'bridge') {
       rows.push(['우편함 폴더', c.folder || '(미설정)']);
       rows.push(['편지 from → to', (c.bridge_from || 'village') + ' → ' + (c.bridge_to || '-')]);
+      rows.push(['모델', '서비스 기본']);
     }
     return rows;
   }
@@ -2722,6 +2994,9 @@
       state.historySignatures[agent.id] = null;
       renderDrawerActive(agent);
       renderDrawerHistory(agent);
+      ensureUsage(agent);
+      renderUsageSection(agent);
+      renderModelSection(agent);
     }
   }
 
@@ -2934,6 +3209,7 @@
     cli: [
       { key: 'command', label: '실행 명령 (PATH에 있는 이름, 예: claude)', type: 'text' },
       { key: 'args', label: '인자 (한 줄에 하나 · {prompt} 자리에 지시문이 들어가요)', type: 'lines' },
+      { key: 'model', label: '모델 (비워 두면 CLI 기본값 · 예: claude-sonnet-4-5)', type: 'text' },
       { key: 'cwd', label: '작업 폴더 (비워 두면 현재 폴더)', type: 'text' },
       { key: 'timeout_s', label: '타임아웃(초)', type: 'number' },
       { key: 'folder', label: '우편함 받는 폴더 (선택, 예: to-claude)', type: 'text' }
@@ -3319,6 +3595,15 @@
       if (act === 'test') { runTest(agent); return; }
       if (act === 'ack') { ackMail(agent); return; }
       if (act === 'jump') { openDrawer(btn.dataset.id); return; }
+      if (act === 'open-usage') {
+        setDrawerTab('settings');
+        setTimeout(function () {
+          var sec = $('#drawer-usage');
+          if (sec && sec.scrollIntoView) { try { sec.scrollIntoView({ block: 'start' }); } catch (e) { /* 무시 */ } }
+        }, 60);
+        return;
+      }
+      if (act === 'save-model') { saveModel(agent); return; }
       if (act === 'copy-prompt') {
         var t = findTask(btn.dataset.task);
         var text = (t && ((t.meta || {}).handoff_prompt || t.instruction)) || '';
@@ -3349,6 +3634,23 @@
       if (t && t.matches && t.matches('textarea[data-draft]')) {
         state.drafts[t.dataset.draft] = t.value;
       }
+      if (t && t.getAttribute && t.getAttribute('data-model') === 'custom') {
+        var modelAgent = selectedAgent();
+        if (modelAgent) state.modelDraft[modelAgent.id] = { choice: MODEL_CUSTOM, text: t.value };
+      }
+    });
+    $('#drawer').addEventListener('change', function (ev) {
+      var t = ev.target;
+      if (!t || !t.getAttribute || t.getAttribute('data-model') !== 'select') return;
+      var modelAgent = selectedAgent();
+      if (!modelAgent) return;
+      var box = $('#model-card');
+      var custom = t.value === MODEL_CUSTOM;
+      var wrap = box ? box.querySelector('[data-model="custom-wrap"]') : null;
+      if (wrap && wrap.classList) wrap.classList.toggle('hidden', !custom);
+      var inp = box ? box.querySelector('[data-model="custom"]') : null;
+      state.modelDraft[modelAgent.id] = { choice: t.value, text: inp ? inp.value : '' };
+      if (custom && inp && inp.focus) inp.focus();
     });
 
     // 드로어 폼

@@ -38,7 +38,15 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import db
-from adapters import ADAPTER_CLASSES, ADAPTER_TYPES, get_adapter
+from adapters import (
+    ADAPTER_CLASSES,
+    ADAPTER_TYPES,
+    MODEL_PRESETS,
+    USAGE_URLS,
+    agent_model_info,
+    agent_usage_urls,
+    get_adapter,
+)
 from adapters.base import AdapterResult
 from bridge_sync import BridgeSync
 
@@ -183,6 +191,9 @@ def _run_task(task_id: str) -> None:
         finally:
             _RUNNING.pop(task_id, None)
 
+        if not res.meta.get("cancelled"):
+            _record_usage(agent, task_id, res)
+
         fresh = db.get_task(task_id)
         if not fresh:
             return
@@ -226,6 +237,44 @@ def _run_task(task_id: str) -> None:
             bump()
         else:
             _fail_task(fresh, res.error or "알 수 없는 오류", output=res.output)
+
+
+def _record_usage(agent: dict, task_id: str, res: AdapterResult) -> None:
+    """어댑터가 돌려준 usage_record 를 usage_logs 에 기록한다 (실측/추정·quota 헤더·오류 분류)."""
+    rec = (res.meta or {}).get("usage_record")
+    if not isinstance(rec, dict) or not agent:
+        return
+    try:
+        db.add_usage_log(
+            agent_id=agent["id"],
+            task_id=task_id,
+            model=rec.get("model") or "",
+            prompt_tokens=rec.get("prompt_tokens") or 0,
+            completion_tokens=rec.get("completion_tokens") or 0,
+            total_tokens=rec.get("total_tokens") or 0,
+            is_estimated=bool(rec.get("is_estimated")),
+            quota_remaining=rec.get("quota_remaining"),
+            quota_limit=rec.get("quota_limit"),
+            quota_reset=rec.get("quota_reset"),
+            quota_remaining_requests=rec.get("quota_remaining_requests"),
+            quota_limit_requests=rec.get("quota_limit_requests"),
+            quota_reset_requests=rec.get("quota_reset_requests"),
+            quota_error=rec.get("quota_error"),
+        )
+    except Exception:
+        pass  # 사용량 기록 실패가 작업 결과를 막지 않는다
+
+
+def _attach_agent_meta(agents: list[dict]) -> list[dict]:
+    """주민 객체에 model_info(모델 표시·프리셋·공식 사용량 링크)와 usage_summary(배지용 요약)를 붙인다."""
+    summaries = db.usage_summaries()
+    out: list[dict] = []
+    for a in agents or []:
+        item = dict(a)
+        item["model_info"] = agent_model_info(a)
+        item["usage_summary"] = summaries.get(a.get("id")) or db.empty_usage_summary()
+        out.append(item)
+    return out
 
 
 def _fail_task(task: dict, error: str, output: str = "") -> None:
@@ -554,6 +603,8 @@ class AgentUpdate(BaseModel):
     role: Optional[str] = None
     adapter_type: Optional[str] = None
     config: Optional[dict] = None
+    # config.model 만 바꿀 때 쓰는 간편 필드 (config와 함께 보내면 model이 우선)
+    model: Optional[str] = None
     color: Optional[str] = None
     skin: Optional[str] = None
     is_chief: Optional[bool] = None
@@ -600,7 +651,7 @@ def api_health():
 
 
 def build_state() -> dict:
-    agents = db.list_agents()
+    agents = _attach_agent_meta(db.list_agents())
     chief = db.get_chief()
     return {
         "version": state_version(),
@@ -745,6 +796,16 @@ def api_presets():
     return {"presets": PRESETS, "adapter_types": ADAPTER_TYPES, "skins": list(SKINS)}
 
 
+@app.get("/api/meta")
+def api_meta():
+    """모델 프리셋과 AI 서비스별 공식 사용량 확인 링크 (가짜 수치는 넣지 않는다)."""
+    return {
+        "model_presets": MODEL_PRESETS,
+        "usage_urls": USAGE_URLS,
+        "usage_note": "CLI 주민의 토큰은 입력·출력 글자 수(÷3)로 추정한 값이며, 잔여 크레딧은 API가 제공하지 않으면 표시하지 않습니다.",
+    }
+
+
 # ---------------------------------------------------------------- 주민 (agents)
 
 def _validate_adapter(adapter_type: str) -> None:
@@ -759,7 +820,7 @@ def _validate_skin(skin: Optional[str]) -> None:
 
 @app.get("/api/agents")
 def api_agents():
-    return {"agents": db.list_agents()}
+    return {"agents": _attach_agent_meta(db.list_agents())}
 
 
 @app.post("/api/agents")
@@ -779,7 +840,7 @@ def api_agent_create(payload: AgentCreate):
     target = db.get_chief() or agent
     _log(target["id"], "system", f"🏠 새 주민 '{agent['name']}' 합류 ({agent['adapter_type']})", role="system")
     bump()
-    return agent
+    return _attach_agent_meta([agent])[0]
 
 
 @app.get("/api/agents/{agent_id}")
@@ -788,11 +849,36 @@ def api_agent_get(agent_id: str):
     if not agent:
         raise HTTPException(404, "주민을 찾을 수 없어요.")
     return {
-        "agent": agent,
+        "agent": _attach_agent_meta([agent])[0],
         "boss": db.get_agent(agent.get("boss_id")) if agent.get("boss_id") else None,
         "subordinates": [{"id": a["id"], "name": a["name"], "role": a["role"]} for a in _subordinates(agent_id)],
         "tasks": db.list_tasks(30, to_agent_id=agent_id),
         "messages": db.list_messages(60, agent_id=agent_id),
+    }
+
+
+@app.get("/api/agents/{agent_id}/usage")
+def api_agent_usage(agent_id: str):
+    """주민 한 명의 오늘·누적 사용량 + 최근 rate-limit 헤더 + quota_error + 공식 확인 링크."""
+    agent = db.get_agent(agent_id)
+    if not agent:
+        raise HTTPException(404, "주민을 찾을 수 없어요.")
+    usage = db.get_agent_usage(agent_id)
+    info = agent_model_info(agent)
+    urls = agent_usage_urls(agent)
+    return {
+        "agent_id": agent_id,
+        "agent_name": agent["name"],
+        "adapter_type": agent["adapter_type"],
+        "provider": info["provider"],
+        "model": info["display"],
+        "model_value": info["current"],
+        **usage,
+        "usage_urls": urls,
+        "has_official_usage_page": bool(urls),
+        "official_usage_hint": (
+            "API에서 잔여 크레딧 미제공 — 공식 페이지에서 확인" if not usage.get("recent_quota") else ""
+        ),
     }
 
 
@@ -816,6 +902,21 @@ def api_agent_update(agent_id: str, payload: AgentUpdate):
     if not agent:
         raise HTTPException(404, "주민을 찾을 수 없어요.")
     fields = payload.model_dump(exclude_unset=True)
+    # 모델 변경: config.model 이 영구 저장되도록 기존 config 업데이트 경로로 합친다.
+    model_given = "model" in fields
+    model_value = fields.pop("model", None)
+    if model_given:
+        if isinstance(fields.get("config"), dict):
+            cfg = dict(fields["config"])
+            cfg["model"] = str(model_value or "").strip()
+            fields["config"] = cfg
+        elif fields.get("config") is None:
+            cfg = dict(agent.get("config") or {})
+            if model_value is None:
+                cfg.pop("model", None)
+            else:
+                cfg["model"] = str(model_value).strip()
+            fields["config"] = cfg
     if "adapter_type" in fields and fields["adapter_type"]:
         _validate_adapter(fields["adapter_type"])
     if "skin" in fields:
@@ -830,9 +931,12 @@ def api_agent_update(agent_id: str, payload: AgentUpdate):
     elif "boss_id" in fields:
         boss = db.get_agent(updated.get("boss_id"))
         _log(updated["id"], "system", f"🧭 '{updated['name']}'의 상관이 '{boss['name'] if boss else '없음'}'(으)로 바뀌었어요.")
+    if model_given:
+        info = agent_model_info(updated)
+        _log(updated["id"], "system", f"🤖 '{updated['name']}'의 AI 모델이 '{info['display']}'(으)로 바뀌었어요.")
     recompute_status(agent_id)
     bump()
-    return db.get_agent(agent_id)
+    return _attach_agent_meta([db.get_agent(agent_id)])[0]
 
 
 @app.delete("/api/agents/{agent_id}")

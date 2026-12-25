@@ -37,11 +37,13 @@ class MockHandler(BaseHTTPRequestHandler):
     def log_message(self, *args):  # 조용히
         pass
 
-    def _send(self, code: int, obj: dict):
+    def _send(self, code: int, obj: dict, headers: dict | None = None):
         data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
@@ -58,8 +60,32 @@ class MockHandler(BaseHTTPRequestHandler):
         if self.path.endswith("/chat/completions"):
             messages = body.get("messages") or [{}]
             last = str(messages[-1].get("content", ""))[:40]
+            model = body.get("model", "mock")
+            if model == "mock-credit-low":
+                self._send(402, {"error": {"message": "Credit balance is too low"}})
+                return
+            if model == "mock-rate-limit":
+                self._send(429, {"error": {"message": "Rate limit reached for requests"}}, {
+                    "x-ratelimit-remaining-requests": "0", "x-ratelimit-limit-requests": "60",
+                    "x-ratelimit-reset-requests": "30s",
+                })
+                return
+            if model == "mock-usage":
+                self._send(200, {
+                    "model": "mock-usage-2026",
+                    "choices": [{"message": {"role": "assistant", "content": "사용량 응답입니다: " + last}}],
+                    "usage": {"prompt_tokens": 30, "completion_tokens": 12, "total_tokens": 42},
+                }, {
+                    "x-ratelimit-remaining-tokens": "4200",
+                    "x-ratelimit-limit-tokens": "10000",
+                    "x-ratelimit-reset-tokens": "6m0s",
+                    "x-ratelimit-remaining-requests": "55",
+                    "x-ratelimit-limit-requests": "60",
+                    "x-ratelimit-reset-requests": "12s",
+                })
+                return
             self._send(200, {
-                "model": body.get("model", "mock"),
+                "model": model,
                 "choices": [{"message": {"role": "assistant", "content": "모의 응답입니다: " + last}}],
                 "usage": {"total_tokens": 12},
             })
@@ -170,6 +196,8 @@ class TestSeedAndState(VillageTestCase):
         self.assertIn("/api/events", paths)
         self.assertIn("/api/agents/{agent_id}/chat", paths)
         self.assertIn("/api/agents/{agent_id}/messages", paths)
+        self.assertIn("/api/agents/{agent_id}/usage", paths)
+        self.assertIn("/api/meta", paths)
 
 
 class TestAgentCrud(VillageTestCase):
@@ -1321,6 +1349,350 @@ class TestSkinMigration(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class TestUsageAndModel(VillageTestCase):
+    """기능 1: 사용량·잔여량 기록/집계 API · 기능 2: 모델 플래그·프리셋·변경 저장."""
+
+    # ---------------------------------------------------------- 단위: 모델 플래그 삽입
+    def test_cli_model_flag_injection(self):
+        from adapters.cli_adapter import CliAdapter
+
+        claude = CliAdapter({"adapter_type": "cli", "config": {"command": "claude", "args": ["-p", "{prompt}"], "model": "claude-sonnet-4-5"}})
+        argv, stdin = claude._build_args("안녕")
+        self.assertEqual(argv, ["claude", "--model", "claude-sonnet-4-5", "-p", "안녕"])
+        self.assertLess(argv.index("--model"), argv.index("-p"))
+        self.assertIsNone(stdin)
+
+        codex = CliAdapter({"adapter_type": "cli", "config": {"command": "codex", "args": ["exec", "{prompt}"], "model": "gpt-5-codex"}})
+        argv, _ = codex._build_args("안녕")
+        self.assertEqual(argv, ["codex", "exec", "-m", "gpt-5-codex", "안녕"])
+
+        gemini = CliAdapter({"adapter_type": "cli", "config": {"command": "gemini", "args": ["-p", "{prompt}"], "model": "gemini-2.5-flash"}})
+        argv, _ = gemini._build_args("안녕")
+        self.assertEqual(argv, ["gemini", "-m", "gemini-2.5-flash", "-p", "안녕"])
+        self.assertLess(argv.index("-m"), argv.index("-p"))
+
+        # 빈 값이면 플래그를 넣지 않는다
+        for cmd, args in (("claude", ["-p", "{prompt}"]), ("codex", ["exec", "{prompt}"]), ("gemini", ["-p", "{prompt}"])):
+            adapter = CliAdapter({"adapter_type": "cli", "config": {"command": cmd, "args": args, "model": ""}})
+            argv, _ = adapter._build_args("안녕")
+            self.assertNotIn("--model", argv)
+            self.assertNotIn("-m", argv)
+
+        # 알 수 없는 CLI(muse)에는 플래그를 추측해 넣지 않는다
+        muse = CliAdapter({"adapter_type": "cli", "config": {"command": "muse", "args": ["-p", "{prompt}"], "model": "muse-wonder-1.0"}})
+        argv, _ = muse._build_args("안녕")
+        self.assertEqual(argv, ["muse", "-p", "안녕"])
+
+        # args에 이미 모델 플래그가 있으면 중복 삽입하지 않는다
+        dup = CliAdapter({"adapter_type": "cli", "config": {"command": "claude", "args": ["--model", "old", "-p", "{prompt}"], "model": "new"}})
+        argv, _ = dup._build_args("안녕")
+        self.assertEqual(argv, ["claude", "--model", "old", "-p", "안녕"])
+
+        # 경로가 포함된 실행 파일(claude.cmd 등)도 stem 으로 인식
+        win = CliAdapter({"adapter_type": "cli", "config": {"command": "claude", "args": ["-p", "{prompt}"], "model": "claude-opus-4-1"}})
+        argv, _ = win._build_args("안녕", resolved="/usr/local/bin/claude")
+        self.assertEqual(argv, ["/usr/local/bin/claude", "--model", "claude-opus-4-1", "-p", "안녕"])
+
+    # ---------------------------------------------------------- 단위: 헤더·오류 분류
+    def test_rate_limit_header_parsing(self):
+        from adapters.base import parse_rate_limit_headers
+        parsed = parse_rate_limit_headers({
+            "X-RateLimit-Remaining-Tokens": "4200",
+            "x-ratelimit-limit-tokens": "10000",
+            "x-ratelimit-reset-tokens": "6m0s",
+            "x-ratelimit-remaining-requests": "55",
+            "x-ratelimit-limit-requests": "60",
+            "x-ratelimit-reset-requests": "12s",
+        })
+        self.assertEqual(parsed["quota_remaining"], 4200)
+        self.assertEqual(parsed["quota_limit"], 10000)
+        self.assertEqual(parsed["quota_reset"], "6m0s")
+        self.assertEqual(parsed["quota_remaining_requests"], 55)
+        self.assertEqual(parsed["quota_limit_requests"], 60)
+        self.assertEqual(parsed["quota_reset_requests"], "12s")
+        # 헤더가 없으면 전부 None (가짜 수치를 만들지 않는다)
+        empty = parse_rate_limit_headers({})
+        self.assertTrue(all(v is None for v in empty.values()))
+
+    def test_quota_error_classification(self):
+        from adapters.base import classify_quota_error, classify_api_quota_error
+        self.assertEqual(classify_quota_error("Credit balance is too low"), "credit_low")
+        self.assertEqual(classify_quota_error("Error: insufficient_quota"), "credit_low")
+        self.assertEqual(classify_quota_error("429 Too Many Requests"), "rate_limit")
+        self.assertEqual(classify_quota_error("rate limit exceeded"), "rate_limit")
+        self.assertEqual(classify_quota_error("API quota exceeded"), "rate_limit")
+        self.assertIsNone(classify_quota_error("syntax error"))
+        self.assertEqual(classify_api_quota_error(402, "payment required"), "credit_low")
+        self.assertEqual(classify_api_quota_error(429, "slow down"), "rate_limit")
+        self.assertIsNone(classify_api_quota_error(500, "server error"))
+
+    # ---------------------------------------------------------- API: usage 기록·집계
+    def test_openai_compat_adapter_usage_meta(self):
+        from adapters.openai_compat_adapter import OpenAICompatAdapter
+        agent = {"id": "a1", "name": "테스터", "role": "역할", "adapter_type": "openai_compat",
+                 "config": {"base_url": self.mock_base + "/v1", "model": "mock-usage", "env_var": "", "timeout_s": 10}}
+        res = OpenAICompatAdapter(agent).run({"title": "t", "instruction": "안녕"}, {})
+        self.assertEqual(res.status, "done", res.error)
+        rec = res.meta.get("usage_record")
+        self.assertTrue(rec, "usage_record 가 AdapterResult.meta 에 담겨야 한다")
+        self.assertEqual(rec["prompt_tokens"], 30)
+        self.assertEqual(rec["completion_tokens"], 12)
+        self.assertEqual(rec["total_tokens"], 42)
+        self.assertFalse(rec["is_estimated"])
+        self.assertEqual(rec["model"], "mock-usage-2026")
+        self.assertEqual(rec["quota_remaining"], 4200)
+        self.assertEqual(rec["quota_limit"], 10000)
+        self.assertEqual(rec["quota_reset"], "6m0s")
+        self.assertEqual(rec["quota_remaining_requests"], 55)
+        self.assertEqual(rec["quota_limit_requests"], 60)
+        self.assertEqual(rec["quota_reset_requests"], "12s")
+        self.assertIsNone(rec["quota_error"])
+        self.assertEqual(res.meta["model"], "mock-usage-2026")
+        self.assertEqual(res.meta["usage"]["total_tokens"], 42)
+
+        # 크레딧 부족 · 한도 초과 오류를 AdapterResult.meta 에 자동 분류
+        low = dict(agent, config=dict(agent["config"], model="mock-credit-low"))
+        res_low = OpenAICompatAdapter(low).run({"title": "t", "instruction": "안녕"}, {})
+        self.assertEqual(res_low.status, "failed")
+        self.assertEqual(res_low.meta["usage_record"]["quota_error"], "credit_low")
+        self.assertEqual(res_low.meta["quota_error"], "credit_low")
+        rl = dict(agent, config=dict(agent["config"], model="mock-rate-limit"))
+        res_rl = OpenAICompatAdapter(rl).run({"title": "t", "instruction": "안녕"}, {})
+        self.assertEqual(res_rl.status, "failed")
+        self.assertEqual(res_rl.meta["usage_record"]["quota_error"], "rate_limit")
+        self.assertEqual(res_rl.meta["usage_record"]["quota_remaining_requests"], 0)
+        self.assertEqual(res_rl.meta["usage_record"]["quota_limit_requests"], 60)
+
+    def test_openai_compat_usage_and_ratelimit_headers(self):
+        agent = self.create_agent(
+            name="사용량 API 주민", adapter_type="openai_compat",
+            config={"base_url": self.mock_base + "/v1", "model": "mock-usage", "env_var": "", "timeout_s": 10},
+        )
+        task = self.send_task(agent["id"], "사용량 테스트")
+        t = self.wait_task(task["id"], statuses=("done", "failed"))
+        self.assertEqual(t["status"], "done", t.get("error"))
+
+        u = self.client.get(f"/api/agents/{agent['id']}/usage").json()
+        self.assertEqual(u["today"]["calls"], 1)
+        self.assertEqual(u["total"]["calls"], 1)
+        self.assertEqual(u["total"]["total_tokens"], 42)
+        self.assertEqual(u["total"]["measured_tokens"], 42)
+        self.assertEqual(u["total"]["estimated_tokens"], 0)
+        self.assertEqual(u["total"]["prompt_tokens"], 30)
+        self.assertEqual(u["total"]["completion_tokens"], 12)
+        self.assertEqual(u["recent_quota"]["quota_remaining"], 4200)
+        self.assertEqual(u["recent_quota"]["quota_limit"], 10000)
+        self.assertIsNone(u["quota_error"])
+        self.assertEqual(u["usage_urls"], [])  # 모르는 서비스는 가짜 링크를 만들지 않는다
+        self.assertFalse(u["has_official_usage_page"])
+
+        # 두 번째 호출 → 오늘·누적 집계 증가 + /api/agents 요약 반영
+        task2 = self.send_task(agent["id"], "두 번째 사용량")
+        self.wait_task(task2["id"], statuses=("done", "failed"))
+        u2 = self.client.get(f"/api/agents/{agent['id']}/usage").json()
+        self.assertEqual(u2["today"]["calls"], 2)
+        self.assertEqual(u2["total"]["calls"], 2)
+        self.assertEqual(u2["total"]["total_tokens"], 84)
+        agents = {a["id"]: a for a in self.client.get("/api/agents").json()["agents"]}
+        summary = agents[agent["id"]]["usage_summary"]
+        self.assertEqual(summary["today_calls"], 2)
+        self.assertEqual(summary["today_tokens"], 84)
+        self.assertEqual(summary["total_calls"], 2)
+        self.assertIsNone(summary["quota_error"])
+        # /api/state 의 주민에도 usage_summary·model_info 포함
+        st_agents = {a["id"]: a for a in self.client.get("/api/state").json()["agents"]}
+        self.assertEqual(st_agents[agent["id"]]["usage_summary"]["today_calls"], 2)
+        self.assertIn("model_info", st_agents[agent["id"]])
+
+    def test_quota_error_classified_and_reported(self):
+        low = self.create_agent(
+            name="크레딧 부족 주민", adapter_type="openai_compat",
+            config={"base_url": self.mock_base + "/v1", "model": "mock-credit-low", "env_var": "", "timeout_s": 10},
+        )
+        t = self.send_task(low["id"], "크레딧 부족 시험")
+        done = self.wait_task(t["id"], statuses=("done", "failed"))
+        self.assertEqual(done["status"], "failed")
+        self.assertIn("402", done["error"])
+        u = self.client.get(f"/api/agents/{low['id']}/usage").json()
+        self.assertEqual(u["quota_error"]["code"], "credit_low")
+        self.assertEqual(u["today"]["calls"], 1)
+        agents = {a["id"]: a for a in self.client.get("/api/agents").json()["agents"]}
+        self.assertEqual(agents[low["id"]]["usage_summary"]["quota_error"], "credit_low")
+
+        rl = self.create_agent(
+            name="한도 주의 주민", adapter_type="openai_compat",
+            config={"base_url": self.mock_base + "/v1", "model": "mock-rate-limit", "env_var": "", "timeout_s": 10},
+        )
+        t2 = self.send_task(rl["id"], "한도 시험")
+        done2 = self.wait_task(t2["id"], statuses=("done", "failed"))
+        self.assertEqual(done2["status"], "failed")
+        self.assertIn("429", done2["error"])
+        u2 = self.client.get(f"/api/agents/{rl['id']}/usage").json()
+        self.assertEqual(u2["quota_error"]["code"], "rate_limit")
+        self.assertEqual(u2["recent_quota"]["quota_remaining_requests"], 0)
+        self.assertEqual(u2["recent_quota"]["quota_limit_requests"], 60)
+
+    @unittest.skipIf(os.name == "nt", "POSIX 셸 스크립트 기반 CLI 시험")
+    def test_cli_estimated_usage_and_model_flag_end_to_end(self):
+        script = os.path.join(self.tmp, "claude")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\necho \"응답:\" \"$@\"\n")
+        os.chmod(script, 0o755)
+        agent = self.create_agent(
+            name="모델 지정 CLI", adapter_type="cli",
+            config={"command": script, "args": ["-p", "{prompt}"], "model": "claude-sonnet-4-5", "timeout_s": 5},
+        )
+        t = self.send_task(agent["id"], "모델 플래그 시험")
+        done = self.wait_task(t["id"], statuses=("done", "failed"))
+        self.assertEqual(done["status"], "done", done.get("error"))
+        self.assertIn("--model claude-sonnet-4-5", done["result"])
+        u = self.client.get(f"/api/agents/{agent['id']}/usage").json()
+        self.assertEqual(u["today"]["calls"], 1)
+        self.assertEqual(u["total"]["measured_tokens"], 0)
+        self.assertGreater(u["total"]["estimated_tokens"], 0)
+        self.assertGreater(u["total"]["prompt_tokens"], 0)
+        self.assertGreater(u["total"]["completion_tokens"], 0)  # CLI 출력 글자 수로 추정
+        self.assertEqual(u["last_call"]["model"], "claude-sonnet-4-5")
+        self.assertTrue(u["last_call"]["is_estimated"])
+        self.assertIsNone(u["recent_quota"])
+        self.assertIn("https://claude.ai/settings/usage", [x["url"] for x in u["usage_urls"]])
+
+        # CLI 오류 문구로 credit_low 자동 분류
+        low_script = os.path.join(self.tmp, "claude-low-error")
+        with open(low_script, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\necho 'Credit balance is too low' >&2\nexit 1\n")
+        os.chmod(low_script, 0o755)
+        agent2 = self.create_agent(
+            name="잔액 부족 CLI", adapter_type="cli",
+            config={"command": low_script, "args": ["-p", "{prompt}"], "timeout_s": 5},
+        )
+        t2 = self.send_task(agent2["id"], "잔액 시험")
+        done2 = self.wait_task(t2["id"], statuses=("done", "failed"))
+        self.assertEqual(done2["status"], "failed")
+        u2 = self.client.get(f"/api/agents/{agent2['id']}/usage").json()
+        self.assertEqual(u2["quota_error"]["code"], "credit_low")
+
+    # ---------------------------------------------------------- API: 프리셋·공식 링크·모델 변경
+    def test_meta_and_model_info_presets_and_usage_urls(self):
+        meta = self.client.get("/api/meta").json()
+        self.assertIn("claude-code", meta["model_presets"])
+        self.assertIn("claude-sonnet-4-5", [p["value"] for p in meta["model_presets"]["claude-code"]])
+        self.assertIn("", [p["value"] for p in meta["model_presets"]["claude-code"]])
+        self.assertIn("gpt-5-codex", [p["value"] for p in meta["model_presets"]["codex"]])
+        self.assertIn("o4-mini", [p["value"] for p in meta["model_presets"]["codex"]])
+        self.assertIn("gemini-2.5-pro", [p["value"] for p in meta["model_presets"]["gemini"]])
+        self.assertEqual([p["value"] for p in meta["model_presets"]["meta-muse"]],
+                         ["muse-wonder-1.0", "muse-spark-1.3", "muse-ember-1.1"])
+        urls = meta["usage_urls"]
+        self.assertIn("https://claude.ai/settings/usage", [u["url"] for u in urls["claude-code"]])
+        self.assertIn("https://console.anthropic.com/settings/billing", [u["url"] for u in urls["claude-code"]])
+        self.assertIn("https://platform.openai.com/usage", [u["url"] for u in urls["codex"]])
+        self.assertIn("https://chatgpt.com/codex/settings/usage", [u["url"] for u in urls["codex"]])
+        self.assertIn("https://aistudio.google.com/usage", [u["url"] for u in urls["gemini"]])
+        self.assertIn("https://api.meta.ai", [u["url"] for u in urls["meta-muse"]])
+
+        agents = {a["id"]: a for a in self.client.get("/api/agents").json()["agents"]}
+        cc = agents["claude-code"]["model_info"]
+        self.assertTrue(cc["model_selectable"])
+        self.assertEqual(cc["provider"], "claude-code")
+        self.assertEqual(cc["display"], "기본 모델")
+        self.assertEqual(cc["presets"][0]["value"], "")
+        self.assertIn("https://claude.ai/settings/usage", [u["url"] for u in cc["usage_urls"]])
+        self.assertEqual(agents["codex"]["model_info"]["provider"], "codex")
+        self.assertEqual(agents["gemini"]["model_info"]["provider"], "gemini")
+        muse = agents["meta-muse"]["model_info"]
+        self.assertTrue(muse["model_selectable"])
+        self.assertEqual(muse["display"], "muse-wonder-1.0")
+        self.assertIn("https://api.meta.ai", [u["url"] for u in muse["usage_urls"]])
+        # 수동 핸드오프·우편함은 모델 선택 대상 아님
+        for aid in ("naver-bird", "pickle"):
+            mi = agents[aid]["model_info"]
+            self.assertFalse(mi["model_selectable"])
+            self.assertEqual(mi["display"], "서비스 기본")
+            self.assertEqual(mi["presets"], [])
+
+        usage = self.client.get("/api/agents/claude-code/usage").json()
+        self.assertIn("https://claude.ai/settings/usage", [u["url"] for u in usage["usage_urls"]])
+        self.assertEqual(usage["official_usage_hint"], "API에서 잔여 크레딧 미제공 — 공식 페이지에서 확인")
+        self.assertIsNone(usage["recent_quota"])
+        muse_usage = self.client.get("/api/agents/meta-muse/usage").json()
+        self.assertIn("https://api.meta.ai", [u["url"] for u in muse_usage["usage_urls"]])
+
+    def test_patch_model_persists(self):
+        r = self.client.patch("/api/agents/claude-code", json={"model": "claude-sonnet-4-5"})
+        self.assertEqual(r.status_code, 200, r.text)
+        data = r.json()
+        self.assertEqual(data["config"]["model"], "claude-sonnet-4-5")
+        self.assertEqual(data["model_info"]["display"], "claude-sonnet-4-5")
+        # DB에 영구 저장 → 다시 읽어도 유지
+        self.assertEqual(db.get_agent("claude-code")["config"]["model"], "claude-sonnet-4-5")
+        agents = {a["id"]: a for a in self.client.get("/api/agents").json()["agents"]}
+        self.assertEqual(agents["claude-code"]["model_info"]["display"], "claude-sonnet-4-5")
+        self.assertEqual(agents["claude-code"]["config"]["model"], "claude-sonnet-4-5")
+
+        # 기존 config 업데이트 경로(프론트와 동일: 전체 config 전송)로도 반영
+        cfg = dict(agents["claude-code"]["config"])
+        cfg["model"] = "claude-opus-4-1"
+        r = self.client.patch("/api/agents/claude-code", json={"config": cfg})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(db.get_agent("claude-code")["config"]["model"], "claude-opus-4-1")
+        self.assertEqual(db.get_agent("claude-code")["config"]["command"], "claude")  # 다른 설정 보존
+
+        # 빈 값 = CLI 기본 모델로 되돌리기 (config 에서 model 제거·빈 값 모두 허용)
+        r = self.client.patch("/api/agents/claude-code", json={"model": ""})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["model_info"]["display"], "기본 모델")
+        r = self.client.patch("/api/agents/meta-muse", json={"model": "muse-ember-1.1"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(db.get_agent("meta-muse")["config"]["model"], "muse-ember-1.1")
+        self.assertEqual(db.get_agent("meta-muse")["config"]["base_url"], "https://api.meta.ai/v1")
+
+        # /api/state 에도 변경된 모델이 즉시 반영
+        st = {a["id"]: a for a in self.client.get("/api/state").json()["agents"]}
+        self.assertEqual(st["meta-muse"]["model_info"]["display"], "muse-ember-1.1")
+
+    def test_usage_endpoint_404_for_unknown_agent(self):
+        r = self.client.get("/api/agents/nobody/usage")
+        self.assertEqual(r.status_code, 404)
+
+
+class TestUsageMigration(unittest.TestCase):
+    def test_old_db_gets_usage_logs_table(self):
+        tmp = tempfile.mkdtemp(prefix="village-usage-mig-")
+        prev = os.environ.get("VILLAGE_DB")
+        try:
+            old_db = os.path.join(tmp, "old.db")
+            os.environ["VILLAGE_DB"] = old_db
+            db.init_db(seed_if_empty=False)
+            with db.get_conn() as conn:
+                conn.execute("DROP TABLE IF EXISTS usage_logs")
+            db.init_db(seed_if_empty=False)
+            with db.get_conn() as conn:
+                cols = {r["name"] for r in conn.execute("PRAGMA table_info(usage_logs)").fetchall()}
+            for col in ("agent_id", "task_id", "model", "prompt_tokens", "completion_tokens", "total_tokens",
+                        "is_estimated", "quota_remaining", "quota_limit", "quota_reset", "quota_error", "created_at"):
+                self.assertIn(col, cols)
+            rid = db.add_usage_log(agent_id="a1", task_id="t1", model="m", prompt_tokens=3, completion_tokens=4,
+                                   total_tokens=7, is_estimated=False, quota_remaining=10, quota_limit=20)
+            self.assertGreater(rid, 0)
+            usage = db.get_agent_usage("a1")
+            self.assertEqual(usage["total"]["calls"], 1)
+            self.assertEqual(usage["total"]["total_tokens"], 7)
+            self.assertEqual(usage["recent_quota"]["quota_remaining"], 10)
+            # 다시 실행해도 중복 컬럼·데이터 손실 없음
+            db.init_db(seed_if_empty=False)
+            with db.get_conn() as c2:
+                names = [r["name"] for r in c2.execute("PRAGMA table_info(usage_logs)").fetchall()]
+            self.assertEqual(names.count("quota_remaining"), 1)
+            self.assertEqual(db.get_agent_usage("a1")["total"]["calls"], 1)
+        finally:
+            if prev is None:
+                os.environ.pop("VILLAGE_DB", None)
+            else:
+                os.environ["VILLAGE_DB"] = prev
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class TestFrontendSyntax(unittest.TestCase):
     def test_js_syntax_with_esprima(self):
         app_js = ROOT / "web" / "app.js"
@@ -1375,6 +1747,21 @@ class TestFrontendSyntax(unittest.TestCase):
         ids = set(re.findall(r'id="([^"]+)"', html))
         refs = set(re.findall(r"\$\('#([A-Za-z0-9_\-]+)", src))
         self.assertEqual(sorted(refs - ids), [])
+
+    def test_usage_and_model_ui_elements(self):
+        src = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        css = (ROOT / "web" / "style.css").read_text(encoding="utf-8")
+        for needle in ('id="drawer-usage"', 'id="usage-card"', 'id="drawer-model"', 'id="model-card"'):
+            self.assertIn(needle, html)
+        for needle in ("/usage", "usage_summary", "model_info", "usage-chip", "오늘 ", " tok", "크레딧 부족", "한도 주의",
+                       "credit_low", "rate_limit", "API에서 잔여 크레딧 미제공 — 공식 페이지에서 확인",
+                       "quota-bar", "quota-fill", "실측 ", "추정 ", "usage_urls", "공식 사용량 확인",
+                       "직접 입력", "data-model=\"select\"", "data-model=\"custom\"", "save-model", "open-usage",
+                       "기본 모델", "서비스 기본", "model_selectable"):
+            self.assertIn(needle, src)
+        for needle in (".usage-chip", ".usage-card", ".quota-bar", ".quota-fill", ".usage-grid", ".model-form", ".model-pill"):
+            self.assertIn(needle, css)
 
     def test_static_files_present(self):
         for name in ("index.html", "style.css", "app.js"):

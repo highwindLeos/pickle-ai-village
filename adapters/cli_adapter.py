@@ -13,7 +13,16 @@ import subprocess
 import time
 from pathlib import Path
 
-from .base import AdapterResult, AgentAdapter, compose_prompt, sanitize_error, truncate_output
+from .base import (
+    AdapterResult,
+    AgentAdapter,
+    build_usage_record,
+    classify_quota_error,
+    cli_stem,
+    compose_prompt,
+    sanitize_error,
+    truncate_output,
+)
 
 
 def _as_args(raw) -> list[str]:
@@ -56,10 +65,32 @@ class CliAdapter(AgentAdapter):
     def _command(self) -> str:
         return str(self.config.get("command") or "").strip()
 
+    def _model(self) -> str:
+        return str(self.config.get("model") or "").strip()
+
+    def _inject_model_flag(self, args: list[str], exe: str) -> list[str]:
+        """config.model 이 있으면 CLI 종류에 맞는 모델 플래그를 안전하게 끼워 넣는다."""
+        model = self._model()
+        if not model:
+            return args
+        stem = cli_stem(exe) or cli_stem(self._command())
+        if stem not in ("claude", "codex", "gemini"):
+            return args  # 알 수 없는 CLI(예: muse)는 플래그 형식을 모르므로 건드리지 않는다
+        if any(str(a) in ("--model", "-m") or str(a).startswith("--model=") for a in args):
+            return args  # args에 이미 모델 플래그가 있으면 그대로 둔다
+        if stem == "claude":
+            return ["--model", model, *args]  # claude --model <m> -p ...
+        if stem == "codex":
+            if args and args[0] == "exec":
+                return [args[0], "-m", model, *args[1:]]  # codex exec -m <m> ...
+            return ["-m", model, *args]
+        return ["-m", model, *args]  # gemini -m <m> -p ...
+
     def _build_args(self, prompt: str, resolved: str | None = None) -> tuple[list[str], str | None]:
         cmd = self._command()
         exe = resolved or cmd
         args = _as_args(self.config.get("args"))
+        args = self._inject_model_flag(args, exe)
         has_placeholder = any("{prompt}" in a for a in args)
         # Windows .cmd/.bat 래퍼는 줄바꿈·한글·따옴표가 든 인자를 잘라먹거나 깨뜨릴 수 있어 stdin으로 넘긴다.
         is_win_shim = os.name == "nt" and exe.lower().endswith((".cmd", ".bat"))
@@ -125,13 +156,19 @@ class CliAdapter(AgentAdapter):
             stdout, stderr = proc.communicate(input=stdin_text, timeout=timeout_s)
         except subprocess.TimeoutExpired:
             proc.kill()
+            partial = ""
             try:
-                proc.communicate(timeout=3)
+                out2, err2 = proc.communicate(timeout=3)
+                partial = (out2 or "") + (err2 or "")
             except Exception:
                 pass
+            record = build_usage_record(
+                model=self._model(), prompt_text=prompt, completion_text=partial, is_estimated=True,
+            )
             return AdapterResult(
                 status="failed",
                 error=f"CLI가 {int(timeout_s)}초 안에 끝나지 않아 중단했어요. (timeout_s 조정 가능)",
+                meta={"timeout": True, "usage_record": record},
             )
         finally:
             if proc.poll() is None:
@@ -146,15 +183,28 @@ class CliAdapter(AgentAdapter):
         stderr = (stderr or "").strip()
         if cancel_event is not None and cancel_event.is_set():
             return AdapterResult(status="failed", error="사용자가 작업을 취소했어요.", meta={"cancelled": True})
+        model = self._model()
         if proc.returncode == 0:
             output = stdout or stderr or "(출력 없음)"
-            return AdapterResult(status="done", output=truncate_output(output), meta={"returncode": 0})
+            # CLI는 공식 잔여 크레딧/토큰 API가 없으므로 글자 수 기반 추정치로 기록한다.
+            record = build_usage_record(
+                model=model, prompt_text=prompt, completion_text=output if stdout else "", is_estimated=True,
+            )
+            return AdapterResult(
+                status="done",
+                output=truncate_output(output),
+                meta={"returncode": 0, "model": model, "usage_record": record},
+            )
         detail = stderr or stdout or "(출력 없음)"
+        quota_error = classify_quota_error(detail)
+        record = build_usage_record(
+            model=model, prompt_text=prompt, completion_text=stdout, is_estimated=True, quota_error=quota_error,
+        )
         return AdapterResult(
             status="failed",
             error=f"CLI가 코드 {proc.returncode}로 끝났어요: {sanitize_error(detail)}",
             output=truncate_output(stdout),
-            meta={"returncode": proc.returncode},
+            meta={"returncode": proc.returncode, "model": model, "usage_record": record, "quota_error": quota_error},
         )
 
     def diagnose(self, context: dict) -> dict:
@@ -181,5 +231,7 @@ class CliAdapter(AgentAdapter):
             except Exception as exc:
                 version = f"버전 확인 실패: {sanitize_error(str(exc), 80)}"
         ok = bool(path)
-        summary = (f"CLI 준비됨 · {cmd}" + (f" ({version})" if version else "")) if ok else f"'{cmd}' CLI가 이 PC에 없어요."
+        model = self._model()
+        model_note = f" · 모델 {model}" if model else " · 모델 CLI 기본값"
+        summary = (f"CLI 준비됨 · {cmd}" + (f" ({version})" if version else "") + model_note) if ok else f"'{cmd}' CLI가 이 PC에 없어요."
         return {"ok": ok, "summary": summary, "checks": checks, "version": version}

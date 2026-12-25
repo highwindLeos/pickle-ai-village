@@ -135,11 +135,33 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT NOT NULL DEFAULT ''
 );
 
+-- 실행 1건마다 기록하는 AI 사용량 (실측 토큰 · 추정 토큰 · API rate-limit 헤더 · quota_error)
+CREATE TABLE IF NOT EXISTS usage_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id TEXT,
+    task_id TEXT,
+    model TEXT NOT NULL DEFAULT '',
+    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    total_tokens INTEGER NOT NULL DEFAULT 0,
+    is_estimated INTEGER NOT NULL DEFAULT 0,
+    quota_remaining INTEGER,
+    quota_limit INTEGER,
+    quota_reset TEXT,
+    quota_remaining_requests INTEGER,
+    quota_limit_requests INTEGER,
+    quota_reset_requests TEXT,
+    quota_error TEXT,
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_tasks_to ON tasks(to_agent_id, status);
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at);
 CREATE INDEX IF NOT EXISTS idx_messages_agent ON messages(agent_id);
 CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(created_at);
 CREATE INDEX IF NOT EXISTS idx_mailbox_path ON mailbox_events(folder, filename, direction);
+CREATE INDEX IF NOT EXISTS idx_usage_agent ON usage_logs(agent_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_usage_created ON usage_logs(created_at);
 """
 
 
@@ -658,6 +680,212 @@ def set_setting(key: str, value: str) -> None:
         )
 
 
+# ---------------------------------------------------------------- usage logs
+
+USAGE_QUOTA_COLUMNS = (
+    "quota_remaining", "quota_limit", "quota_reset",
+    "quota_remaining_requests", "quota_limit_requests", "quota_reset_requests",
+)
+
+
+def _today_start_iso() -> str:
+    """서버 로컬 기준 오늘 00:00을 created_at과 같은 UTC ISO 형식으로 돌려준다."""
+    local_now = datetime.now().astimezone()
+    start = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return start.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def _opt_int(value):
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        s = str(value).strip()
+        if not s:
+            return None
+        return int(float(s))
+    except (TypeError, ValueError):
+        return None
+
+
+def _opt_str(value):
+    if value is None:
+        return None
+    s = str(value).strip()
+    return s or None
+
+
+def add_usage_log(*, agent_id: str, task_id: str | None = None, model: str = "", prompt_tokens: int = 0,
+                  completion_tokens: int = 0, total_tokens: int = 0, is_estimated: bool = False,
+                  quota_remaining=None, quota_limit=None, quota_reset=None,
+                  quota_remaining_requests=None, quota_limit_requests=None, quota_reset_requests=None,
+                  quota_error=None) -> int:
+    """실행 1건의 사용량 기록을 저장하고 id를 돌려준다."""
+    p = max(0, int(_opt_int(prompt_tokens) or 0))
+    c = max(0, int(_opt_int(completion_tokens) or 0))
+    t = max(0, int(_opt_int(total_tokens) or 0))
+    if t == 0 and (p or c):
+        t = p + c
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO usage_logs
+               (agent_id, task_id, model, prompt_tokens, completion_tokens, total_tokens, is_estimated,
+                quota_remaining, quota_limit, quota_reset, quota_remaining_requests, quota_limit_requests,
+                quota_reset_requests, quota_error, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                agent_id, task_id, str(model or ""), p, c, t, 1 if is_estimated else 0,
+                _opt_int(quota_remaining), _opt_int(quota_limit), _opt_str(quota_reset),
+                _opt_int(quota_remaining_requests), _opt_int(quota_limit_requests), _opt_str(quota_reset_requests),
+                _opt_str(quota_error), now_iso(),
+            ),
+        )
+        return int(cur.lastrowid)
+
+
+def _usage_row(row) -> dict:
+    d = dict(row)
+    d["is_estimated"] = bool(d.get("is_estimated"))
+    return d
+
+
+def _new_usage_bucket() -> dict:
+    return {
+        "calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
+        "measured_calls": 0, "measured_tokens": 0, "estimated_calls": 0, "estimated_tokens": 0,
+    }
+
+
+def _accumulate_usage(bucket: dict, row) -> None:
+    p = int(row["prompt_tokens"] or 0)
+    c = int(row["completion_tokens"] or 0)
+    total = int(row["total_tokens"] or 0) or (p + c)
+    bucket["calls"] += 1
+    bucket["prompt_tokens"] += p
+    bucket["completion_tokens"] += c
+    bucket["total_tokens"] += total
+    if row["is_estimated"]:
+        bucket["estimated_calls"] += 1
+        bucket["estimated_tokens"] += total
+    else:
+        bucket["measured_calls"] += 1
+        bucket["measured_tokens"] += total
+
+
+def get_agent_usage(agent_id: str) -> dict:
+    """주민 한 명의 오늘·누적 사용량, 최근 quota 헤더, 마지막 호출의 quota_error 상태."""
+    today = _today_start_iso()
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM usage_logs WHERE agent_id = ? ORDER BY id DESC", (agent_id,)
+        ).fetchall()
+    rows = [_usage_row(r) for r in rows]
+    today_bucket = _new_usage_bucket()
+    total_bucket = _new_usage_bucket()
+    for r in rows:
+        _accumulate_usage(total_bucket, r)
+        if (r.get("created_at") or "") >= today:
+            _accumulate_usage(today_bucket, r)
+
+    last_call = None
+    last_quota = None
+    quota_error = None
+    if rows:
+        newest = rows[0]
+        last_call = {
+            "at": newest["created_at"], "model": newest["model"],
+            "is_estimated": newest["is_estimated"], "quota_error": newest["quota_error"],
+            "task_id": newest.get("task_id"),
+        }
+        # 마지막 호출이 오류면 그 상태를 보여 준다. 이후 성공 호출이 있으면 자동으로 해지된다.
+        if newest.get("quota_error"):
+            quota_error = {
+                "code": newest["quota_error"], "at": newest["created_at"], "model": newest["model"],
+            }
+        for r in rows:
+            if any(r.get(col) is not None for col in USAGE_QUOTA_COLUMNS):
+                last_quota = {
+                    "quota_remaining": r.get("quota_remaining"),
+                    "quota_limit": r.get("quota_limit"),
+                    "quota_reset": r.get("quota_reset"),
+                    "quota_remaining_requests": r.get("quota_remaining_requests"),
+                    "quota_limit_requests": r.get("quota_limit_requests"),
+                    "quota_reset_requests": r.get("quota_reset_requests"),
+                    "model": r["model"], "at": r["created_at"],
+                }
+                break
+    return {
+        "agent_id": agent_id,
+        "today_start": today,
+        "today": today_bucket,
+        "total": total_bucket,
+        "last_call": last_call,
+        "recent_quota": last_quota,
+        "quota_error": quota_error,
+    }
+
+
+def empty_usage_summary() -> dict:
+    return {
+        "today_calls": 0, "today_tokens": 0, "today_measured_tokens": 0, "today_estimated_tokens": 0,
+        "total_calls": 0, "total_tokens": 0, "last_call_at": None, "is_estimated": False,
+        "quota_error": None, "quota_remaining": None, "quota_limit": None,
+        "quota_remaining_requests": None, "quota_limit_requests": None,
+    }
+
+
+def usage_summaries() -> dict:
+    """모든 주민의 가벼운 사용량 요약 (GET /api/agents·/api/state 배지용)."""
+    today = _today_start_iso()
+    out: dict[str, dict] = {}
+    with get_conn() as conn:
+        agg_rows = conn.execute(
+            """SELECT agent_id,
+                      COUNT(*) AS total_calls,
+                      COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                      COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS today_calls,
+                      COALESCE(SUM(CASE WHEN created_at >= ? THEN total_tokens ELSE 0 END), 0) AS today_tokens,
+                      COALESCE(SUM(CASE WHEN created_at >= ? AND is_estimated = 0 THEN total_tokens ELSE 0 END), 0) AS today_measured_tokens,
+                      COALESCE(SUM(CASE WHEN created_at >= ? AND is_estimated = 1 THEN total_tokens ELSE 0 END), 0) AS today_estimated_tokens
+               FROM usage_logs GROUP BY agent_id""",
+            (today, today, today, today),
+        ).fetchall()
+        latest_rows = conn.execute(
+            """SELECT u.agent_id, u.model, u.is_estimated, u.quota_error, u.created_at
+               FROM usage_logs u
+               JOIN (SELECT agent_id, MAX(id) AS mid FROM usage_logs GROUP BY agent_id) m ON u.id = m.mid"""
+        ).fetchall()
+        quota_rows = conn.execute(
+            """SELECT u.* FROM usage_logs u
+               JOIN (SELECT agent_id, MAX(id) AS mid FROM usage_logs
+                     WHERE quota_remaining IS NOT NULL OR quota_limit IS NOT NULL
+                        OR quota_remaining_requests IS NOT NULL OR quota_limit_requests IS NOT NULL
+                     GROUP BY agent_id) m ON u.id = m.mid"""
+        ).fetchall()
+    for r in agg_rows:
+        s = empty_usage_summary()
+        s.update({
+            "today_calls": int(r["today_calls"] or 0),
+            "today_tokens": int(r["today_tokens"] or 0),
+            "today_measured_tokens": int(r["today_measured_tokens"] or 0),
+            "today_estimated_tokens": int(r["today_estimated_tokens"] or 0),
+            "total_calls": int(r["total_calls"] or 0),
+            "total_tokens": int(r["total_tokens"] or 0),
+        })
+        out[r["agent_id"]] = s
+    for r in latest_rows:
+        s = out.setdefault(r["agent_id"], empty_usage_summary())
+        s["last_call_at"] = r["created_at"]
+        s["is_estimated"] = bool(r["is_estimated"])
+        s["quota_error"] = r["quota_error"] or None
+    for r in quota_rows:
+        s = out.setdefault(r["agent_id"], empty_usage_summary())
+        s["quota_remaining"] = r["quota_remaining"]
+        s["quota_limit"] = r["quota_limit"]
+        s["quota_remaining_requests"] = r["quota_remaining_requests"]
+        s["quota_limit_requests"] = r["quota_limit_requests"]
+    return out
+
+
 # ---------------------------------------------------------------- init / seed
 
 def init_db(seed_if_empty: bool = True) -> bool:
@@ -672,6 +900,24 @@ def init_db(seed_if_empty: bool = True) -> bool:
             conn.execute("ALTER TABLE agents ADD COLUMN home_x REAL")
         if "home_y" not in cols:
             conn.execute("ALTER TABLE agents ADD COLUMN home_y REAL")
+        # usage_logs 도 예전 DB에 자동 생성·보강 (idempotent)
+        usage_cols = {r["name"] for r in conn.execute("PRAGMA table_info(usage_logs)").fetchall()}
+        for col, ddl in (
+            ("model", "TEXT NOT NULL DEFAULT ''"),
+            ("prompt_tokens", "INTEGER NOT NULL DEFAULT 0"),
+            ("completion_tokens", "INTEGER NOT NULL DEFAULT 0"),
+            ("total_tokens", "INTEGER NOT NULL DEFAULT 0"),
+            ("is_estimated", "INTEGER NOT NULL DEFAULT 0"),
+            ("quota_remaining", "INTEGER"),
+            ("quota_limit", "INTEGER"),
+            ("quota_reset", "TEXT"),
+            ("quota_remaining_requests", "INTEGER"),
+            ("quota_limit_requests", "INTEGER"),
+            ("quota_reset_requests", "TEXT"),
+            ("quota_error", "TEXT"),
+        ):
+            if col not in usage_cols:
+                conn.execute(f"ALTER TABLE usage_logs ADD COLUMN {col} {ddl}")
     seeded = False
     if seed_if_empty and not list_agents():
         seed_file = Path(os.environ.get("VILLAGE_SEED_FILE") or (BASE_DIR / "config" / "agents.example.json"))
