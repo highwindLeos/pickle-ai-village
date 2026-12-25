@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -165,6 +166,8 @@ class TestSeedAndState(VillageTestCase):
     def test_events_route_registered(self):
         paths = [getattr(r, "path", "") for r in server_mod.app.routes]
         self.assertIn("/api/events", paths)
+        self.assertIn("/api/agents/{agent_id}/chat", paths)
+        self.assertIn("/api/agents/{agent_id}/messages", paths)
 
 
 class TestAgentCrud(VillageTestCase):
@@ -437,6 +440,90 @@ class TestManualHandoff(VillageTestCase):
             self.assertTrue(c["title"].startswith("↳"))
             self.wait_task(c["id"], statuses=("waiting_manual", "failed"))
         self.wait_task(root["id"], statuses=("waiting_manual", "failed"))
+
+
+class TestDirectChat(VillageTestCase):
+    """주민 1:1 대화창: POST /api/agents/{id}/chat + GET /api/agents/{id}/messages."""
+
+    def test_chat_creates_chat_task_and_inline_reply(self):
+        msg = "오늘 서울 날씨와 옷차림을 자세히 알려 주세요 그리고 우산이 필요한지도 궁금해요"
+        r = self.client.post("/api/agents/naver-bird/chat", json={"message": msg})
+        self.assertEqual(r.status_code, 200, r.text)
+        data = r.json()
+        task = data["task"]
+        self.assertEqual(data["agent_id"], "naver-bird")
+        self.assertEqual(task["to_agent_id"], "naver-bird")
+        self.assertEqual(task["from_agent_id"], "user")
+        self.assertEqual(task["from_name"], "나")
+        self.assertEqual(task["instruction"], msg)
+        self.assertEqual(task["meta"].get("mode"), "chat")
+        self.assertEqual(task["title"], " ".join(msg.split())[:32] + "…")
+
+        t = self.wait_task(task["id"], statuses=("waiting_manual", "failed"))
+        self.assertEqual(t["status"], "waiting_manual", t.get("error"))
+        self.assertEqual(t["meta"].get("mode"), "chat")
+        self.assertEqual(t["meta"].get("app_name"), "네이버 버드 (NAVER 앱)")
+
+        # 대화 기록 조회: tasks·messages 모두 포함, 오래된 순
+        hist = self.client.get("/api/agents/naver-bird/messages").json()
+        self.assertEqual(hist["agent_id"], "naver-bird")
+        self.assertIn(task["id"], [x["id"] for x in hist["tasks"]])
+        self.assertTrue(any(m.get("kind") == "chat" and m.get("task_id") == task["id"] for m in hist["messages"]))
+
+        # 인라인 회신 카드의 회신 등록 → 완료 말풍선 데이터
+        r = self.client.post(f"/api/tasks/{task['id']}/complete", json={"result": "맑고 추워요. 패딩과 우산을 챙기세요."})
+        self.assertEqual(r.status_code, 200, r.text)
+        hist = self.client.get("/api/agents/naver-bird/messages").json()
+        done = {x["id"]: x for x in hist["tasks"]}[task["id"]]
+        self.assertEqual(done["status"], "done")
+        self.assertIn("패딩", done["result"])
+
+    def test_chat_title_and_validation(self):
+        r = self.client.post("/api/agents/naver-bird/chat", json={"message": "  안녕  "})
+        self.assertEqual(r.status_code, 200, r.text)
+        task = r.json()["task"]
+        self.assertEqual(task["title"], "안녕")
+        self.assertEqual(task["instruction"], "안녕")
+        t = self.wait_task(task["id"], statuses=("waiting_manual", "failed"))
+        self.assertEqual(t["status"], "waiting_manual", t.get("error"))
+
+        r = self.client.post("/api/agents/naver-bird/chat", json={"message": "   "})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/api/agents/nobody/chat", json={"message": "hi"})
+        self.assertEqual(r.status_code, 404)
+        r = self.client.post("/api/agents/naver-bird/chat", json={"message": "가" * 8001})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.get("/api/agents/nobody/messages")
+        self.assertEqual(r.status_code, 404)
+
+    def test_chat_messages_chronological_order(self):
+        ids = []
+        for text in ("첫 질문", "두 번째 질문", "세 번째 질문"):
+            r = self.client.post("/api/agents/toktalk/chat", json={"message": text})
+            self.assertEqual(r.status_code, 200, r.text)
+            t = r.json()["task"]
+            ids.append(t["id"])
+            self.wait_task(t["id"], statuses=("waiting_manual", "failed"))
+        hist = self.client.get("/api/agents/toktalk/messages").json()
+        self.assertEqual([x["id"] for x in hist["tasks"]], ids)
+        newest_first = [x["id"] for x in self.client.get("/api/agents/toktalk").json()["tasks"]]
+        self.assertEqual(ids, list(reversed(newest_first)))
+
+    def test_chat_with_openai_compat_auto_reply(self):
+        agent = self.create_agent(
+            name="대화 API 주민", adapter_type="openai_compat",
+            config={"base_url": self.mock_base + "/v1", "model": "mock-1", "env_var": "", "timeout_s": 10},
+        )
+        r = self.client.post(f"/api/agents/{agent['id']}/chat", json={"message": "오늘의 날씨를 알려줘"})
+        self.assertEqual(r.status_code, 200, r.text)
+        tid = r.json()["task"]["id"]
+        done = self.wait_task(tid, statuses=("done", "failed"))
+        self.assertEqual(done["status"], "done", done.get("error"))
+        self.assertIn("모의 응답입니다", done["result"])
+        self.assertEqual(done["meta"].get("mode"), "chat")
+        hist = self.client.get(f"/api/agents/{agent['id']}/messages").json()
+        mine = [x for x in hist["tasks"] if x["id"] == tid][0]
+        self.assertEqual(mine["status"], "done")
 
 
 class TestApiAdapters(VillageTestCase):
@@ -954,6 +1041,28 @@ class TestFrontendSyntax(unittest.TestCase):
         self.assertIn("res-tag.dragging", css)
         self.assertIn("env(safe-area-inset-bottom)", css)
         self.assertIn("78dvh", css)
+
+    def test_chat_ui_elements(self):
+        src = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        css = (ROOT / "web" / "style.css").read_text(encoding="utf-8")
+        # 대화 탭 · 말풍선 타임라인 · 하단 고정 입력 바 · 작업·설정 탭
+        for needle in ('id="drawer-tabs"', 'id="drawer-panel-chat"', 'id="chat-timeline"', 'id="chat-form"',
+                       'id="chat-input"', 'id="chat-send"', 'id="drawer-panel-settings"', '보내기'):
+            self.assertIn(needle, html)
+        for needle in ("/chat", "/messages", "chat-timeline", "chat-bubble-user", "chat-bubble-ai", "chat-typing",
+                       "isComposing", "ev.shiftKey", "fill-chip", "copy-msg", "switch-tab", "data-draft",
+                       "작업 · 설정", "대화", "아직 대화가 없어요. 아래에서 첫 질문을 보내 보세요!",
+                       "우편함에 편지를 보냈어요 · 회신 대기 중", "수동 입력 대기", "응답 생성 중…",
+                       "회신 등록", "지시 복사", "앱 열기"):
+            self.assertIn(needle, src)
+        for needle in (".drawer-tabs", ".chat-timeline", ".chat-bubble", ".chat-composer", ".chat-typing",
+                       "chat-dot", "white-space: pre-wrap", "word-break: break-word", "min-height: 44px"):
+            self.assertIn(needle, css)
+        # app.js가 참조하는 #id 는 모두 index.html에 있어야 한다 (누락 0건)
+        ids = set(re.findall(r'id="([^"]+)"', html))
+        refs = set(re.findall(r"\$\('#([A-Za-z0-9_\-]+)", src))
+        self.assertEqual(sorted(refs - ids), [])
 
     def test_static_files_present(self):
         for name in ("index.html", "style.css", "app.js"):

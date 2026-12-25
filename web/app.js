@@ -81,6 +81,7 @@
     diag: '<path d="M3 12h4l2-5 3 10 2-5h7"/>',
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     chat: '<path d="M4 5h16v11H9.5L4 20z"/>',
+    gear: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7"/>',
     send: '<path d="M21 3 3 10.5l7 2.5 2.5 7z"/><path d="m10 13 5-5"/>',
     inbox: '<path d="M4 13l2.5-7h11L20 13v5H4z"/><path d="M4 13h5l1.5 2.5h3L15 13h5"/>',
     outbox: '<path d="M4 13l2.5-7h11L20 13v5H4z"/><path d="M4 13h5l1.5 2.5h3L15 13h5"/>',
@@ -110,8 +111,9 @@
     bridge: null, bridge_last_sync: null, stats: { working: 0, needs_input: 0, idle: 0 },
     chief_id: null, version: 0,
     adapterTypes: [], presets: [], skins: [],
-    selectedId: null, drawerOpen: false, drawerHash: null,
-    diag: {}, drafts: {}, taskSignatures: {}, historySignatures: {},
+    selectedId: null, drawerOpen: false, drawerHash: null, drawerTab: 'chat',
+    diag: {}, drafts: {}, taskSignatures: {}, historySignatures: {}, chatSignatures: {}, chat: {},
+    chatSending: false, chatForceScroll: false,
     modal: null, sseOk: false,
     theme: 'day', panelsHidden: false, orgOpen: false,
     letters: [], bossIds: {}, hasMail: false,
@@ -2222,15 +2224,24 @@
 
   function openDrawer(id) {
     if (!findAgent(id)) return;
+    var prevId = state.selectedId;
     state.selectedId = id;
     state.drawerOpen = true;
     state.drawerHash = null;
+    state.drawerTab = 'chat';
     var drawer = $('#drawer');
     drawer.classList.add('open');
     drawer.setAttribute('aria-hidden', 'false');
     $('#drawer-backdrop').classList.remove('hidden');
+    applyDrawerTabPanels();
+    if (prevId !== id) {
+      state.chatSignatures[id] = null;
+      var input = $('#chat-input');
+      if (input) input.value = '';
+    }
     markSelectedTag();
     renderDrawerLive();
+    loadChatHistory(id);
   }
 
   function closeDrawer() {
@@ -2254,9 +2265,12 @@
       renderDrawerHead(agent);
       renderDrawerInfo(agent);
       updateFormOptions(agent);
+      renderDrawerTabs();
+      updateChatComposer(agent);
     }
     renderDrawerActive(agent);
     renderDrawerHistory(agent);
+    if (state.drawerTab === 'chat') renderDrawerChat(false);
   }
 
   function renderDrawerHead(agent) {
@@ -2450,6 +2464,284 @@
     }).join('');
   }
 
+  // ============================================================ 1:1 대화 탭
+  function chatSortAsc(list) {
+    return list.slice().sort(function (a, b) {
+      var ca = a.created_at || '', cb = b.created_at || '';
+      if (ca < cb) return -1;
+      if (ca > cb) return 1;
+      return (a.id < b.id) ? -1 : (a.id > b.id ? 1 : 0);
+    });
+  }
+
+  function mergeChatTasks(agentId, tasks, replace) {
+    if (!agentId) return;
+    if (!state.chat[agentId] || replace) state.chat[agentId] = [];
+    var byId = {};
+    state.chat[agentId].forEach(function (t) { if (t && t.id) byId[t.id] = t; });
+    (tasks || []).forEach(function (t) { if (t && t.id) byId[t.id] = t; });
+    state.chat[agentId] = chatSortAsc(Object.keys(byId).map(function (k) { return byId[k]; }));
+  }
+
+  function chatTasksFor(agentId) {
+    var live = {};
+    state.tasks.forEach(function (t) { if (t && t.to_agent_id === agentId) live[t.id] = t; });
+    var byId = {};
+    (state.chat[agentId] || []).forEach(function (t) { if (t && t.id) byId[t.id] = t; });
+    Object.keys(live).forEach(function (id) { byId[id] = live[id]; });
+    return chatSortAsc(Object.keys(byId).map(function (k) { return byId[k]; }));
+  }
+
+  function findChatTask(agentId, taskId) {
+    var list = chatTasksFor(agentId);
+    for (var i = 0; i < list.length; i++) if (list[i].id === taskId) return list[i];
+    return findTask(taskId);
+  }
+
+  function loadChatHistory(agentId) {
+    if (!agentId) return;
+    api('/api/agents/' + encodeURIComponent(agentId) + '/messages').then(function (res) {
+      var tasks = (res && res.tasks) || [];
+      mergeChatTasks(agentId, tasks, true);
+      if (state.selectedId === agentId) {
+        state.chatSignatures[agentId] = null;
+        renderDrawerChat(false);
+        scrollChatToBottom();
+      }
+    }).catch(function () { /* 실패해도 state.tasks 기반으로 이미 보여 준다 */ });
+  }
+
+  function chatSuggestions(agent) {
+    var t = agent.adapter_type;
+    if (t === 'bridge') return ['지금 마을 상황을 요약해 줘', '오늘 남은 할 일을 정리해 줘', '이번 주 일정을 알려 줘'];
+    if (t === 'manual_handoff') return ['오늘 날씨와 옷차림을 알려 줘', '이 문장을 더 쉽게 다듬어 줘', '주말에 갈 만한 곳을 추천해 줘'];
+    if (t === 'openai_compat') return ['블로그 글 주제 3개를 추천해 줘', '방금 한 이야기를 한 줄로 요약해 줘', '친근한 인사말을 써 줘'];
+    if (t === 'cli') return ['간단한 오류 원인이 궁금해', '이 코드를 리뷰해 줘', '조사한 내용을 정리해 줘'];
+    return ['간단한 질문에 답해 줘', '도움말을 알려 줘'];
+  }
+
+  function chatEmptyHtml(agent) {
+    var chips = chatSuggestions(agent).map(function (text) {
+      return '<button type="button" class="chat-chip" data-act="fill-chip" data-text="' + esc(text) + '">' + esc(text) + '</button>';
+    }).join('');
+    return '<div class="chat-empty">' +
+      '<div class="chat-empty-emoji" aria-hidden="true">💬</div>' +
+      '<div class="chat-empty-title">아직 대화가 없어요. 아래에서 첫 질문을 보내 보세요!</div>' +
+      '<div class="chat-empty-sub">' + esc(agent.name) + '에게 직접 물어보면 여기에 대화가 쌓여요.</div>' +
+      '<div class="chat-chips">' + chips + '</div>' +
+    '</div>';
+  }
+
+  function chatHandoffHtml(agent, t, m) {
+    var prompt = m.handoff_prompt || t.instruction || '';
+    var steps = Array.isArray(m.steps) ? m.steps : [];
+    var app = m.app_name || agent.name || '외부 AI';
+    var urlBtn = m.app_url ? '<a class="btn small" href="' + esc(m.app_url) + '" target="_blank" rel="noopener">' + ico('open') + ' 앱 열기</a>' : '';
+    var draft = esc(state.drafts[t.id] || '');
+    return '<div class="handoff-card chat-handoff" data-task="' + esc(t.id) + '">' +
+      '<div class="hc-head"><img class="hc-ico" src="/art/props/letter.webp" alt=""><b>' + esc(app) + '</b> <span class="muted">' + esc(t.title) + '</span></div>' +
+      '<div class="hc-flow"><span class="cur">1 지시 복사</span><span>2 앱에서 실행</span><span>3 결과 붙여넣기</span><span>4 회신 등록</span></div>' +
+      (steps.length ? '<ol class="hc-steps">' + steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>' : '') +
+      '<details class="chat-prompt-wrap"><summary>지시 내용 보기</summary><pre class="hc-prompt">' + esc(prompt) + '</pre></details>' +
+      '<div class="hc-row">' +
+        '<button type="button" class="btn small" data-act="copy-prompt" data-task="' + esc(t.id) + '">' + ico('copy') + ' 지시 복사</button>' +
+        urlBtn +
+        '<button type="button" class="btn small" data-act="cancel-task" data-task="' + esc(t.id) + '">취소</button>' +
+      '</div>' +
+      '<textarea rows="3" data-draft="' + esc(t.id) + '" placeholder="해당 AI의 답변을 여기에 붙여넣고 회신 등록을 눌러 주세요">' + draft + '</textarea>' +
+      '<button type="button" class="btn small primary" data-act="complete-task" data-task="' + esc(t.id) + '">' + ico('check') + ' 회신 등록</button>' +
+    '</div>';
+  }
+
+  function chatExchangeHtml(agent, t) {
+    var m = t.meta || {};
+    var sender = t.from_name || (t.from_agent_id === 'user' ? '나' : '지시');
+    var question = t.instruction || t.title || '';
+    var questionTime = fmtDateTime(t.created_at);
+    var replyTime = fmtDateTime(t.finished_at || t.started_at || t.created_at);
+    var status = t.status || 'queued';
+    var badgeLabel = status === 'queued' ? '대기 중…'
+      : status === 'working' ? '응답 생성 중…'
+      : status === 'waiting_manual' ? (m.bridge_file ? '회신 대기' : '수동 입력 대기')
+      : status === 'done' ? '완료'
+      : status === 'failed' ? '실패'
+      : status === 'cancelled' ? '취소' : status;
+    var badgeCls = (status === 'waiting_manual' && m.bridge_file) ? 'queued' : status;
+
+    var userHtml =
+      '<div class="chat-msg chat-right">' +
+        '<div class="chat-bubble chat-bubble-user">' +
+          '<div class="chat-meta"><span class="chat-who">' + esc(sender) + '</span><span class="chat-time">' + esc(questionTime) + '</span>' +
+            '<button type="button" class="chat-copy" data-act="copy-msg" data-task="' + esc(t.id) + '" data-kind="q" title="질문 복사" aria-label="질문 복사">' + ico('copy') + '</button>' +
+          '</div>' +
+          '<div class="chat-text">' + esc(question) + '</div>' +
+        '</div>' +
+      '</div>';
+
+    var body = '';
+    var wide = '';
+    if (status === 'queued' || status === 'working') {
+      var waitText = status === 'working' ? '응답 생성 중…' : '차례를 기다리는 중…';
+      body = '<div class="chat-typing-row"><span class="chat-typing" role="status" aria-label="' + esc(waitText) + '"><span class="dot"></span><span class="dot"></span><span class="dot"></span></span><span class="chat-typing-label">' + esc(waitText) + '</span></div>';
+    } else if (status === 'waiting_manual' && m.bridge_file) {
+      body = '<div class="chat-text">우편함에 편지를 보냈어요 · 회신 대기 중</div>' +
+        '<div class="chat-sub">📮 <code>' + esc(m.bridge_file) + '</code></div>' +
+        '<div class="chat-sub">답장 편지가 도착하면 자동으로 완료돼요. 먼저 답을 받았다면 <b>작업 · 설정</b> 탭에서 붙여넣을 수 있어요.</div>';
+    } else if (status === 'waiting_manual') {
+      wide = ' chat-wide';
+      body = chatHandoffHtml(agent, t, m);
+    } else if (status === 'done') {
+      body = '<div class="chat-text">' + esc(t.result || '(결과 본문 없음)') + '</div>';
+    } else if (status === 'failed') {
+      body = '<div class="chat-text chat-error-text">' + esc(t.error || t.result || '알 수 없는 오류가 났어요.') + '</div>';
+    } else if (status === 'cancelled') {
+      body = '<div class="chat-text chat-muted-text">취소된 작업이에요.</div>';
+    } else {
+      body = '<div class="chat-text">' + esc(t.result || t.error || '') + '</div>';
+    }
+
+    var copyBtn = (status === 'done' || status === 'failed')
+      ? '<button type="button" class="chat-copy" data-act="copy-msg" data-task="' + esc(t.id) + '" data-kind="a" title="답변 복사" aria-label="답변 복사">' + ico('copy') + '</button>'
+      : '';
+
+    var aiHtml =
+      '<div class="chat-msg chat-left">' +
+        '<div class="chat-avatar" style="border-color:' + normalizeColor(agent.color) + '" aria-hidden="true">' + portraitHtml(agent, 'chat-portrait', 30, 38) + '</div>' +
+        '<div class="chat-bubble chat-bubble-ai' + wide + '">' +
+          '<div class="chat-meta"><span class="chat-who">' + esc(agent.name) + '</span>' +
+            '<span class="pill ' + esc(badgeCls) + '">' + esc(badgeLabel) + '</span>' +
+            '<span class="chat-time">' + esc(replyTime) + '</span>' + copyBtn +
+          '</div>' +
+          body +
+        '</div>' +
+      '</div>';
+
+    return '<div class="chat-exchange" data-task="' + esc(t.id) + '">' + userHtml + aiHtml + '</div>';
+  }
+
+  function chatSignature(agent, tasks) {
+    return JSON.stringify([agent.id, agent.name, agent.color, resolveSkin(agent), tasks.map(function (t) {
+      var m = t.meta || {};
+      return [t.id, t.status || '', (t.instruction || '').length, (t.result || '').length, (t.error || '').length,
+        t.finished_at || '', m.app_name || '', m.app_url || '', m.bridge_file || '', m.handoff_prompt ? 1 : 0].join(':');
+    }).join('|')]);
+  }
+
+  function renderDrawerChat(force) {
+    var agent = selectedAgent();
+    var box = $('#chat-timeline');
+    if (!agent || !box) return;
+    var tasks = chatTasksFor(agent.id);
+    var sig = chatSignature(agent, tasks);
+    if (!force && state.chatSignatures[agent.id] === sig) return;
+    state.chatSignatures[agent.id] = sig;
+
+    var stick = true;
+    if (typeof box.scrollHeight === 'number' && box.clientHeight) {
+      stick = (box.scrollHeight - box.scrollTop - box.clientHeight) < 140;
+    }
+    if (state.chatForceScroll) { stick = true; state.chatForceScroll = false; }
+
+    var active = document.activeElement && document.activeElement.getAttribute ? document.activeElement : null;
+    var focusDraft = active ? active.getAttribute('data-draft') : null;
+    var selStart = focusDraft && typeof active.selectionStart === 'number' ? active.selectionStart : null;
+
+    box.innerHTML = tasks.length ? tasks.map(function (t) { return chatExchangeHtml(agent, t); }).join('') : chatEmptyHtml(agent);
+    hydratePortraits(box);
+
+    if (focusDraft) {
+      var inputs = $$('textarea[data-draft]', box);
+      for (var i = 0; i < inputs.length; i++) {
+        if (inputs[i].getAttribute('data-draft') === focusDraft && inputs[i].focus) {
+          inputs[i].focus();
+          if (selStart !== null && inputs[i].setSelectionRange) {
+            try { inputs[i].setSelectionRange(selStart, selStart); } catch (e) { /* 무시 */ }
+          }
+          break;
+        }
+      }
+    }
+    if (stick) scrollChatToBottom();
+  }
+
+  function scrollChatToBottom() {
+    var box = $('#chat-timeline');
+    if (!box || typeof box.scrollHeight !== 'number') return;
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function autoSizeChatInput() {
+    var el = $('#chat-input');
+    if (!el || !el.style) return;
+    try {
+      el.style.height = 'auto';
+      el.style.height = Math.max(44, Math.min(120, el.scrollHeight || 44)) + 'px';
+    } catch (e) { /* 무시 */ }
+  }
+
+  function renderDrawerTabs() {
+    var box = $('#drawer-tabs');
+    if (!box) return;
+    var tab = state.drawerTab === 'settings' ? 'settings' : 'chat';
+    box.innerHTML =
+      '<button type="button" class="drawer-tab' + (tab === 'chat' ? ' active' : '') + '" role="tab" aria-selected="' + (tab === 'chat' ? 'true' : 'false') + '" data-act="switch-tab" data-tab="chat">' + ico('chat') + ' 대화</button>' +
+      '<button type="button" class="drawer-tab' + (tab === 'settings' ? ' active' : '') + '" role="tab" aria-selected="' + (tab === 'settings' ? 'true' : 'false') + '" data-act="switch-tab" data-tab="settings">' + ico('gear') + ' 작업 · 설정</button>';
+  }
+
+  function applyDrawerTabPanels() {
+    var chatPanel = $('#drawer-panel-chat');
+    var setPanel = $('#drawer-panel-settings');
+    if (chatPanel) chatPanel.classList.toggle('hidden', state.drawerTab !== 'chat');
+    if (setPanel) setPanel.classList.toggle('hidden', state.drawerTab !== 'settings');
+  }
+
+  function setDrawerTab(tab) {
+    state.drawerTab = tab === 'settings' ? 'settings' : 'chat';
+    applyDrawerTabPanels();
+    renderDrawerTabs();
+    var agent = selectedAgent();
+    if (!agent) return;
+    if (state.drawerTab === 'chat') {
+      renderDrawerChat(true);
+      scrollChatToBottom();
+    } else {
+      state.taskSignatures[agent.id] = null;
+      state.historySignatures[agent.id] = null;
+      renderDrawerActive(agent);
+      renderDrawerHistory(agent);
+    }
+  }
+
+  function updateChatComposer(agent) {
+    var input = $('#chat-input');
+    if (input) input.setAttribute('placeholder', agent.name + '에게 직접 물어보기…');
+  }
+
+  function submitChat(ev) {
+    if (ev && ev.preventDefault) ev.preventDefault();
+    var agent = selectedAgent();
+    if (!agent) return;
+    var input = $('#chat-input');
+    var text = input && input.value ? input.value.trim() : '';
+    if (!text) { toast('질문 내용을 입력해 주세요.', true); return; }
+    if (state.chatSending) return;
+    state.chatSending = true;
+    var btn = $('#chat-send');
+    if (btn) btn.disabled = true;
+    api('/api/agents/' + encodeURIComponent(agent.id) + '/chat', { method: 'POST', body: { message: text } })
+      .then(function (res) {
+        var task = res && res.task ? res.task : null;
+        if (input) { input.value = ''; if (input.style) input.style.height = ''; }
+        if (task) mergeChatTasks(agent.id, [task]);
+        state.chatForceScroll = true;
+        renderDrawerChat(true);
+        scrollChatToBottom();
+        refresh();
+      })
+      .catch(function (e) { toast(e.message, true); })
+      .then(function () { state.chatSending = false; if (btn) btn.disabled = false; });
+  }
+
   // ============================================================ 테마 · 패널
   function applyTheme(theme) {
     state.theme = theme === 'night' ? 'night' : 'day';
@@ -2504,6 +2796,9 @@
     state.tasks = data.tasks || [];
     state.messages = data.messages || [];
     state.mailbox_events = data.mailbox_events || [];
+    if (state.drawerOpen && state.selectedId) {
+      mergeChatTasks(state.selectedId, state.tasks.filter(function (t) { return t.to_agent_id === state.selectedId; }));
+    }
     state.bridge = data.bridge || null;
     state.bridge_last_sync = data.bridge_last_sync || null;
     state.stats = data.stats || { working: 0, needs_input: 0, idle: 0 };
@@ -2975,6 +3270,26 @@
       var agent = selectedAgent();
       if (!agent) return;
       if (act === 'close') { closeDrawer(); return; }
+      if (act === 'switch-tab') { setDrawerTab(btn.dataset.tab); return; }
+      if (act === 'fill-chip') {
+        var chipInput = $('#chat-input');
+        if (chipInput) {
+          chipInput.value = btn.dataset.text || '';
+          if (chipInput.focus) chipInput.focus();
+          autoSizeChatInput();
+        }
+        return;
+      }
+      if (act === 'copy-msg') {
+        var msgTask = findChatTask(agent.id, btn.dataset.task);
+        if (!msgTask) return;
+        var msgKind = btn.dataset.kind;
+        var msgText = msgKind === 'q' ? (msgTask.instruction || msgTask.title || '') : (msgTask.result || msgTask.error || '');
+        copyText(msgText).then(function (ok) {
+          toast(ok ? (msgKind === 'q' ? '질문을 복사했어요.' : '답변을 복사했어요.') : '복사에 실패했어요.', !ok);
+        });
+        return;
+      }
       if (act === 'edit') { openAgentModal(agent, null); return; }
       if (act === 'skin') {
         openAgentModal(agent, null);
@@ -3024,6 +3339,14 @@
     });
 
     // 드로어 폼
+    $('#chat-form').addEventListener('submit', submitChat);
+    $('#chat-input').addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229) {
+        ev.preventDefault();
+        submitChat(ev);
+      }
+    });
+    $('#chat-input').addEventListener('input', autoSizeChatInput);
     $('#form-order').addEventListener('submit', submitOrder);
     $('#form-collab').addEventListener('submit', submitCollab);
     $('#order-text').addEventListener('keydown', function (ev) {
@@ -3036,6 +3359,7 @@
       if (!btn) return;
       if (btn.dataset.act === 'open-task') {
         openDrawer(btn.dataset.agent);
+        setDrawerTab('settings');
         setTimeout(function () {
           var el = document.querySelector('#drawer-active [data-task="' + btn.dataset.task + '"]');
           if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' });

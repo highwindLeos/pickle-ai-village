@@ -309,6 +309,33 @@ def cancel_task(task_id: str) -> dict:
     return db.get_task(task_id)
 
 
+def _chat_title(message: str) -> str:
+    """1:1 대화 질문을 작업 제목으로 요약한다 (공백 정리 후 앞 32자)."""
+    flat = " ".join((message or "").split())
+    if len(flat) <= 32:
+        return flat or "(제목 없음)"
+    return flat[:32].rstrip() + "…"
+
+
+def create_chat_task(agent: dict, message: str) -> dict:
+    """1:1 대화창 질문을 기존 tasks·messages 테이블의 대화 작업으로 기록하고 실행한다."""
+    text = (message or "").strip()
+    task = db.create_task({
+        "title": _chat_title(text),
+        "instruction": text,
+        "from_agent_id": "user",
+        "from_name": "나",
+        "to_agent_id": agent["id"],
+        "to_name": agent["name"],
+        "status": "queued",
+        "meta": {"mode": "chat"},
+    })
+    db.add_message(agent["id"], "chat", f"💬 나 → {agent['name']}: {text[:600]}", task_id=task["id"], role="user")
+    bump()
+    _submit(task["id"])
+    return task
+
+
 def _new_task(title: str, instruction: str, from_agent: dict | None, to_agent: dict,
               parent_id: str | None = None) -> dict:
     chief = db.get_chief()
@@ -532,6 +559,10 @@ class TaskCreate(BaseModel):
     cascade: bool = False
 
 
+class ChatRequest(BaseModel):
+    message: str = ""
+
+
 class TaskComplete(BaseModel):
     result: str = ""
 
@@ -751,6 +782,20 @@ def api_agent_get(agent_id: str):
     }
 
 
+@app.get("/api/agents/{agent_id}/messages")
+def api_agent_messages(agent_id: str, limit: int = 100):
+    """주민 한 명과 주고받은 대화 기록(작업 질문·회신 + 메시지)을 오래된 순으로 돌려준다."""
+    agent = db.get_agent(agent_id)
+    if not agent:
+        raise HTTPException(404, "주민을 찾을 수 없어요.")
+    limit = min(max(int(limit), 1), 200)
+    tasks = db.list_tasks(limit, to_agent_id=agent_id)
+    tasks.reverse()
+    messages = db.list_messages(limit, agent_id=agent_id)
+    messages.reverse()
+    return {"agent_id": agent_id, "tasks": tasks, "messages": messages}
+
+
 @app.patch("/api/agents/{agent_id}")
 def api_agent_update(agent_id: str, payload: AgentUpdate):
     agent = db.get_agent(agent_id)
@@ -810,6 +855,21 @@ def api_agent_ack(agent_id: str):
     recompute_status(agent_id)
     bump()
     return db.get_agent(agent_id)
+
+
+@app.post("/api/agents/{agent_id}/chat")
+def api_agent_chat(agent_id: str, payload: ChatRequest):
+    """1:1 대화창에서 주민에게 직접 질문을 보낸다 (기존 tasks에 meta.mode='chat'으로 기록)."""
+    agent = db.get_agent(agent_id)
+    if not agent:
+        raise HTTPException(404, "주민을 찾을 수 없어요.")
+    message = (payload.message or "").strip()
+    if not message:
+        raise HTTPException(400, "질문 내용을 입력해 주세요.")
+    if len(message) > 8000:
+        raise HTTPException(400, "메시지는 8000자 이하로 입력해 주세요.")
+    task = create_chat_task(agent, message)
+    return {"task": task, "agent_id": agent_id}
 
 
 # ---------------------------------------------------------------- 작업 (tasks)
