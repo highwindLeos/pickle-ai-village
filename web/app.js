@@ -117,7 +117,7 @@
     diag: {}, drafts: {}, taskSignatures: {}, historySignatures: {}, chatSignatures: {}, chat: {},
     chatSending: false, chatForceScroll: false,
     usage: {}, usageSig: {}, usageCardSig: {}, modelCardSig: {}, modelDraft: {},
-    modal: null, sseOk: false,
+    modal: null, sseOk: false, shutdownOpen: false, serverDown: false,
     theme: 'day', panelsHidden: false, orgOpen: false,
     letters: [], bossIds: {}, hasMail: false,
     seenTasks: {}, seenMsgs: {}, seenInit: false, _skinSig: ''
@@ -3055,6 +3055,7 @@
 
   // ============================================================ 액션
   function refresh() {
+    if (state.serverDown) return Promise.resolve();
     if (refresh._busy) { refresh._again = true; return refresh._promise || Promise.resolve(); }
     refresh._busy = true;
     refresh._again = false;
@@ -3495,10 +3496,93 @@
     }).catch(function (e) { toast(e.message, true); });
   }
 
+  // ============================================================ 서버 종료
+  function setShutdownModalOpen(open) {
+    state.shutdownOpen = !!open;
+    var m = $('#shutdown-modal');
+    m.classList.toggle('hidden', !open);
+    m.setAttribute('aria-hidden', open ? 'false' : 'true');
+    if (open) {
+      var btn = $('#shutdown-confirm');
+      if (btn) { btn.disabled = false; btn.textContent = '종료'; }
+      var cancel = $('#shutdown-cancel');
+      if (cancel && cancel.focus) setTimeout(function () { try { cancel.focus(); } catch (e) { /* 무시 */ } }, 40);
+    }
+  }
+  function openShutdownConfirm() {
+    if (state.serverDown) return;
+    setShutdownModalOpen(true);
+  }
+  function closeShutdownConfirm() { setShutdownModalOpen(false); }
+  function probeHealth(timeoutMs) {
+    return new Promise(function (resolve) {
+      var done = false;
+      var timer = setTimeout(function () { if (!done) { done = true; resolve(false); } }, timeoutMs || 1000);
+      function finish(ok) { if (!done) { done = true; clearTimeout(timer); resolve(!!ok); } }
+      fetch('/api/health', { cache: 'no-store' }).then(function (res) {
+        return res.json().then(function (d) { finish(res.ok && d && d.ok); }, function () { finish(false); });
+      }).catch(function () { finish(false); });
+    });
+  }
+  function showShutdownScreen() {
+    state.serverDown = true;
+    state.shutdownOpen = false;
+    var m = $('#shutdown-modal');
+    m.classList.add('hidden');
+    m.setAttribute('aria-hidden', 'true');
+    var scr = $('#shutdown-screen');
+    scr.classList.remove('hidden');
+    scr.setAttribute('aria-hidden', 'false');
+    var retry = $('#shutdown-retry');
+    if (retry && retry.focus) setTimeout(function () { try { retry.focus(); } catch (e) { /* 무시 */ } }, 40);
+  }
+  function resetShutdownButton() {
+    var btn = $('#shutdown-confirm');
+    if (btn) { btn.disabled = false; btn.textContent = '종료'; }
+  }
+  function waitForServerDown(tries) {
+    probeHealth(900).then(function (alive) {
+      if (!alive) { showShutdownScreen(); return; }
+      if (tries >= 5) { resetShutdownButton(); closeShutdownConfirm(); toast('서버를 종료하지 못했어요.', true); return; }
+      setTimeout(function () { waitForServerDown(tries + 1); }, 300);
+    });
+  }
+  function confirmShutdown() {
+    var btn = $('#shutdown-confirm');
+    if (btn) { btn.disabled = true; btn.textContent = '종료 중…'; }
+    api('/api/shutdown', { method: 'POST' }).then(function (res) {
+      if (res && res.ok) {
+        // 서버는 응답을 돌려준 뒤 약 0.4초 후에 내려간다
+        setTimeout(showShutdownScreen, 500);
+      } else {
+        resetShutdownButton();
+        toast('서버를 종료하지 못했어요.', true);
+      }
+    }).catch(function (e) {
+      // 응답을 받기 전에 연결이 끊겼을 수 있으니(서버가 먼저 내려감) 실제 상태를 확인한다
+      if (e && e.name === 'TypeError') { waitForServerDown(0); return; }
+      resetShutdownButton();
+      closeShutdownConfirm();
+      toast('서버를 종료하지 못했어요.' + (e && e.message ? ' ' + e.message : ''), true);
+    });
+  }
+  function retryShutdownConnect() {
+    probeHealth(1200).then(function (alive) {
+      if (alive) { window.location.reload(); return; }
+      toast('아직 서버가 꺼져 있어요. 바탕 화면의 Pickle AI Village 아이콘이나 start.bat 으로 다시 시작해 주세요.', true);
+    });
+  }
+
   // ============================================================ 이벤트 연결
   function bindEvents() {
     // 상단 버튼
     $('#btn-add').addEventListener('click', function () { openAgentModal(null, null); });
+    $('#btn-shutdown').addEventListener('click', openShutdownConfirm);
+    $('#shutdown-close').addEventListener('click', closeShutdownConfirm);
+    $('#shutdown-cancel').addEventListener('click', closeShutdownConfirm);
+    $('#shutdown-modal').addEventListener('click', function (ev) { if (ev.target === $('#shutdown-modal')) closeShutdownConfirm(); });
+    $('#shutdown-confirm').addEventListener('click', confirmShutdown);
+    $('#shutdown-retry').addEventListener('click', retryShutdownConnect);
     $('#btn-theme').addEventListener('click', toggleTheme);
     $('#btn-panels').addEventListener('click', togglePanels);
     $('#btn-org').addEventListener('click', openOrgModal);
@@ -3727,7 +3811,8 @@
     // 키보드
     document.addEventListener('keydown', function (ev) {
       if (ev.key === 'Escape') {
-        if (!$('#modal').classList.contains('hidden')) closeModal();
+        if (state.shutdownOpen) closeShutdownConfirm();
+        else if (!$('#modal').classList.contains('hidden')) closeModal();
         else if (state.orgOpen) closeOrgModal();
         else if (state.drawerOpen) closeDrawer();
       }
@@ -4051,6 +4136,14 @@
   }
 
   // ============================================================ SSE + 시작
+  function registerServiceWorker() {
+    // PWA 설치 아이콘(Chrome·Samsung Internet) 지원 — 파일이 없거나 http LAN 주소여도 조용히 넘어간다
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    try {
+      navigator.serviceWorker.register('/sw.js').catch(function () { /* 무시 */ });
+    } catch (e) { /* 무시 */ }
+  }
+
   function connectSSE() {
     if (typeof EventSource === 'undefined') return;
     try {
@@ -4063,6 +4156,7 @@
 
   function init() {
     bindEvents();
+    registerServiceWorker();
     resizeCanvas();
     loadArtManifest();
     buildArt();

@@ -42,6 +42,7 @@ echo [3/3] Keeping existing .env file.
 :done
 echo.
 echo [OK] Install complete! Run start.bat to launch Pickle AI Village.
+echo Tip: Run create_shortcut.bat to add a "Pickle AI Village" icon to your Desktop.
 echo.
 pause
 exit /b 0

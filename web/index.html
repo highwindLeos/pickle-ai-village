@@ -5,7 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <title>🏡 피클 AI 마을</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏡</text></svg>">
+  <meta name="theme-color" content="#2c4030">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="피클 AI 마을">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="192x192" href="/art/app-icon-192.png">
+  <link rel="apple-touch-icon" href="/art/app-icon-192.png">
+  <link rel="manifest" href="/manifest.json">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body data-theme="day">
@@ -49,6 +57,10 @@
       <button id="btn-add" class="btn primary" type="button">
         <svg class="ic" viewBox="0 0 24 24"><circle cx="9.5" cy="8" r="3.6"/><path d="M3 20c0-3.6 2.9-6.2 6.5-6.2s6.5 2.6 6.5 6.2"/><path d="M19 8v6M16 11h6"/></svg>
         <span class="btn-txt">＋ 새 주민 추가</span>
+      </button>
+      <button id="btn-shutdown" class="btn shutdown-btn" type="button" title="마을 서버 종료 (⏻)" aria-label="마을 서버 종료">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2v8.3"/><path d="M7.1 6.6a7.6 7.6 0 1 0 9.8 0"/></svg>
+        <span class="btn-txt">종료</span>
       </button>
     </div>
   </header>
@@ -228,6 +240,42 @@
           </div>
         </form>
       </div>
+    </div>
+  </div>
+
+  <!-- 서버 종료 확인 모달 -->
+  <div id="shutdown-modal" class="modal hidden" aria-hidden="true">
+    <div class="modal-card shutdown-card" role="alertdialog" aria-modal="true" aria-labelledby="shutdown-title" aria-describedby="shutdown-desc">
+      <div class="modal-head">
+        <h2 id="shutdown-title"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2v8.3"/><path d="M7.1 6.6a7.6 7.6 0 1 0 9.8 0"/></svg>서버 종료</h2>
+        <button id="shutdown-close" class="icon-btn" type="button" aria-label="닫기">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="shutdown-desc" class="shutdown-msg">피클 AI 마을 서버를 종료할까요?</p>
+        <p class="hint">진행 중인 작업과 우편함 자동 동기화가 멈춰요. 다시 시작하려면 바탕 화면의 <b>Pickle AI Village</b> 아이콘 또는 <code>.\start.bat</code> 을 실행하세요.</p>
+        <div class="modal-actions">
+          <button type="button" id="shutdown-cancel" class="btn">취소</button>
+          <button type="button" id="shutdown-confirm" class="btn danger">종료</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 서버 종료 후 안내 화면 -->
+  <div id="shutdown-screen" class="shutdown-screen hidden" role="alert" aria-live="assertive">
+    <div class="shutdown-screen-card">
+      <div class="shutdown-badge" aria-hidden="true">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M12 3.2v8.3"/><path d="M7.1 6.6a7.6 7.6 0 1 0 9.8 0"/></svg>
+      </div>
+      <h2>마을 서버가 종료되었어요</h2>
+      <p class="shutdown-screen-desc">이 창은 닫아도 돼요. 다시 마을을 열려면</p>
+      <ul class="shutdown-restart">
+        <li>바탕 화면의 <b>Pickle AI Village</b> 아이콘을 두 번 누르거나</li>
+        <li>마을 폴더에서 <code>.\start.bat</code> 을 실행하세요.</li>
+      </ul>
+      <button type="button" id="shutdown-retry" class="btn">다시 연결 시도</button>
     </div>
   </div>
 

@@ -1795,5 +1795,208 @@ class TestFrontendSyntax(unittest.TestCase):
         self.assertEqual(by_id["naver-bird"]["skin"], "naver_bird")  # 네이버 버드 = 여자아이 기본
 
 
+# ================================================================ 서버 종료 · 실행 아이콘
+
+
+class TestShutdownApi(VillageTestCase):
+    """POST /api/shutdown — 허용 클라이언트 판별 + 테스트 훅(실제 종료 방지) + PID 파일."""
+
+    def _post_with_host(self, host, wait_s=3.0):
+        called = threading.Event()
+        prev = server_mod._shutdown_hook
+        server_mod._shutdown_hook = lambda: called.set()
+        try:
+            with TestClient(server_mod.app, client=(host, 50000)) as c:
+                r = c.post("/api/shutdown")
+            ok = called.wait(wait_s)
+            return r, ok
+        finally:
+            server_mod._shutdown_hook = prev
+
+    def test_loopback_private_and_tailscale_allowed(self):
+        hosts = ("127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost", "10.1.2.3", "172.16.0.5",
+                 "192.168.0.25", "100.64.0.1", "100.101.102.103")
+        for host in hosts:
+            with self.subTest(host=host):
+                r, ok = self._post_with_host(host)
+                self.assertEqual(r.status_code, 200, host)
+                self.assertEqual(r.json(), {"ok": True, "message": "서버를 종료하는 중입니다."})
+                self.assertTrue(ok, host)
+
+    def test_public_ip_rejected(self):
+        for host in ("8.8.8.8", "1.1.1.1", "172.32.0.1", "203.0.114.5"):
+            with self.subTest(host=host):
+                r, ok = self._post_with_host(host, wait_s=0.3)
+                self.assertEqual(r.status_code, 403, host)
+                self.assertIn("로컬 또는 사설 네트워크", r.json().get("detail", ""))
+                self.assertFalse(ok, host)
+
+    def test_testclient_blocked_without_hook(self):
+        # TestClient 기본 호스트("testclient")는 테스트 훅이 없을 때 403 — pytest/테스트 실행 중 서버가 죽지 않는다
+        prev = server_mod._shutdown_hook
+        server_mod._shutdown_hook = None
+        try:
+            with TestClient(server_mod.app, client=("testclient", 50000)) as c:
+                r = c.post("/api/shutdown")
+            self.assertEqual(r.status_code, 403)
+        finally:
+            server_mod._shutdown_hook = prev
+        r, ok = self._post_with_host("testclient")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(ok)
+
+    def test_allowance_helper_bound_host(self):
+        self.assertTrue(server_mod.shutdown_client_allowed("8.8.8.8", "8.8.8.8"))
+        self.assertFalse(server_mod.shutdown_client_allowed("8.8.4.4", "8.8.8.8"))
+        self.assertFalse(server_mod.shutdown_client_allowed("", "127.0.0.1"))
+        self.assertFalse(server_mod.shutdown_client_allowed(None))
+        self.assertFalse(server_mod.shutdown_client_allowed("evil.example"))
+        self.assertTrue(server_mod.shutdown_client_allowed("192.168.1.7", "0.0.0.0"))
+        with mock.patch.dict(os.environ, {"HOST": "8.8.4.4"}):
+            self.assertTrue(server_mod.shutdown_client_allowed("8.8.4.4"))
+            self.assertFalse(server_mod.shutdown_client_allowed("8.8.8.8"))
+
+    def test_shutdown_worker_uses_hook_not_os_exit(self):
+        prev = server_mod._shutdown_hook
+        seen = []
+        server_mod._shutdown_hook = lambda: seen.append("hook")
+        try:
+            with mock.patch.object(server_mod.os, "_exit") as exit_mock:
+                server_mod._shutdown_worker(delay=0.01)
+            self.assertEqual(seen, ["hook"])
+            exit_mock.assert_not_called()
+        finally:
+            server_mod._shutdown_hook = prev
+
+    def test_shutdown_worker_sets_should_exit_then_forces_exit(self):
+        class FakeServer:
+            should_exit = False
+
+        fake = FakeServer()
+        prev_server = server_mod._UVICORN_SERVER.get("server")
+        prev_hook = server_mod._shutdown_hook
+        server_mod._UVICORN_SERVER["server"] = fake
+        server_mod._shutdown_hook = None
+        try:
+            with mock.patch.object(server_mod.os, "_exit") as exit_mock, \
+                 mock.patch.object(server_mod.time, "sleep", lambda *_a: None), \
+                 mock.patch.object(server_mod, "_remove_pid_file") as rm:
+                server_mod._shutdown_worker(delay=0.4)
+            self.assertTrue(fake.should_exit)
+            exit_mock.assert_called_once_with(0)
+            rm.assert_called_once()
+        finally:
+            server_mod._UVICORN_SERVER["server"] = prev_server
+            server_mod._shutdown_hook = prev_hook
+
+    def test_pid_file_write_and_remove(self):
+        tmp = tempfile.mkdtemp(prefix="village-pid-")
+        try:
+            pf = Path(tmp) / ".village.pid"
+            with mock.patch.object(server_mod, "PID_FILE", pf):
+                server_mod._write_pid_file()
+                self.assertEqual(pf.read_text(encoding="utf-8").strip(), str(os.getpid()))
+                pf.write_text("999999", encoding="utf-8")
+                server_mod._remove_pid_file()  # 다른 프로세스의 PID 파일은 지우지 않는다
+                self.assertTrue(pf.exists())
+                server_mod._write_pid_file()
+                server_mod._remove_pid_file()
+                self.assertFalse(pf.exists())
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestLauncherAndIconAssets(unittest.TestCase):
+    """아이콘·PWA 매니페스트·Windows 실행/종료 스크립트·종료 UI 요소 검증."""
+
+    def test_icon_assets(self):
+        from PIL import Image
+
+        art = ROOT / "web" / "art"
+        ico = art / "app-icon.ico"
+        self.assertTrue(ico.is_file(), "web/art/app-icon.ico")
+        with Image.open(ico) as im:
+            sizes = set(im.info.get("sizes", set()))
+        for s in (16, 32, 48, 64, 128, 256):
+            self.assertIn((s, s), sizes, f"app-icon.ico 에 {s}px 프레임이 있어야 함")
+        self.assertTrue((ROOT / "web" / "favicon.ico").is_file(), "web/favicon.ico")
+        for name, (ww, wh) in (("app-icon-192.png", (192, 192)), ("app-icon-512.png", (512, 512))):
+            p = art / name
+            self.assertTrue(p.is_file(), name)
+            with Image.open(p) as im:
+                self.assertEqual(im.size, (ww, wh))
+                rgba = im.convert("RGBA")
+            # 둥근 배지: 네 모서리는 투명, 가운데는 불투명
+            self.assertEqual(rgba.getpixel((0, 0))[3], 0, name)
+            self.assertEqual(rgba.getpixel((ww - 1, wh - 1))[3], 0, name)
+            self.assertGreater(rgba.getpixel((ww // 2, wh // 2))[3], 200, name)
+
+    def test_pwa_manifest_and_links(self):
+        manifest = json.loads((ROOT / "web" / "manifest.json").read_text(encoding="utf-8"))
+        self.assertIn("피클", manifest["name"])
+        self.assertEqual(manifest["display"], "standalone")
+        self.assertEqual(manifest["start_url"], "/")
+        by_src = {i["src"]: i for i in manifest["icons"]}
+        self.assertIn("/art/app-icon-192.png", by_src)
+        self.assertIn("/art/app-icon-512.png", by_src)
+        self.assertEqual(by_src["/art/app-icon-192.png"]["sizes"], "192x192")
+        self.assertEqual(by_src["/art/app-icon-512.png"]["sizes"], "512x512")
+        for icon in manifest["icons"]:
+            self.assertTrue((ROOT / "web" / icon["src"].lstrip("/")).is_file(), icon["src"])
+            self.assertEqual(icon["type"], "image/png")
+        # 캐릭터 스킨 매니페스트(/art/manifest.json)와는 별개의 PWA 매니페스트
+        skins = json.loads((ROOT / "web" / "art" / "manifest.json").read_text(encoding="utf-8"))
+        self.assertIn("skins", skins)
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        for needle in ('rel="manifest" href="/manifest.json"', 'rel="icon" href="/favicon.ico"',
+                       '/art/app-icon-192.png', 'rel="apple-touch-icon"', 'name="theme-color"'):
+            self.assertIn(needle, html)
+        sw = (ROOT / "web" / "sw.js").read_text(encoding="utf-8")
+        self.assertIn("addEventListener('fetch'", sw)
+        self.assertIn("serviceWorker.register('/sw.js')", (ROOT / "web" / "app.js").read_text(encoding="utf-8"))
+
+    def test_windows_scripts_ascii_crlf(self):
+        for name in ("start.bat", "install.bat", "launch.bat", "create_shortcut.bat", "stop.bat"):
+            raw = (ROOT / name).read_bytes()
+            with self.subTest(script=name):
+                raw.decode("ascii")
+                self.assertNotIn(b"\n", raw.replace(b"\r\n", b""), f"{name}: CRLF 만 사용해야 함")
+                self.assertTrue(raw.endswith(b"\r\n"), f"{name}: CRLF 로 끝나야 함")
+        cs = (ROOT / "create_shortcut.bat").read_text(encoding="ascii")
+        for needle in ("Pickle AI Village.lnk", "launch.bat", "app-icon.ico", "WScript.Shell",
+                       "ExecutionPolicy Bypass"):
+            self.assertIn(needle, cs)
+        launch = (ROOT / "launch.bat").read_text(encoding="ascii")
+        for needle in ("/api/health", 'start "Pickle AI Village" /min', "start.bat", "PORT=8792", "HOST=127.0.0.1"):
+            self.assertIn(needle, launch)
+        stop = (ROOT / "stop.bat").read_text(encoding="ascii")
+        for needle in (".village.pid", "/api/shutdown", "taskkill", "netstat", "PORT=8792"):
+            self.assertIn(needle, stop)
+        self.assertIn("create_shortcut.bat", (ROOT / "install.bat").read_text(encoding="ascii"))
+        self.assertIn(".village.pid", (ROOT / ".gitignore").read_text(encoding="utf-8"))
+
+    def test_shutdown_ui_elements(self):
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        src = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        css = (ROOT / "web" / "style.css").read_text(encoding="utf-8")
+        for needle in ('id="btn-shutdown"', 'id="shutdown-modal"', 'id="shutdown-screen"', 'id="shutdown-confirm"',
+                       'id="shutdown-cancel"', 'id="shutdown-retry"', "피클 AI 마을 서버를 종료할까요?",
+                       "마을 서버가 종료되었어요", "취소", "종료", ".\\start.bat", "Pickle AI Village"):
+            self.assertIn(needle, html)
+        for needle in ("/api/shutdown", "openShutdownConfirm", "showShutdownScreen", "probeHealth",
+                       "waitForServerDown", "retryShutdownConnect"):
+            self.assertIn(needle, src)
+        # 종료 확인은 네이티브 confirm() 이 아니라 자체 모달을 쓴다
+        section = src.split("function setShutdownModalOpen")[1].split(
+            "// ============================================================ 이벤트 연결")[0]
+        self.assertNotIn("window.confirm", section)
+        self.assertNotIn("confirm(", section.replace("Confirm(", ""))
+        for needle in (".shutdown-btn", ".shutdown-card", ".shutdown-screen", ".shutdown-badge"):
+            self.assertIn(needle, css)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for needle in ("create_shortcut.bat", "launch.bat", "stop.bat", "/api/shutdown", "app-icon", "홈 화면"):
+            self.assertIn(needle, readme)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

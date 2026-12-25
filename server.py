@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import mimetypes
 import os
@@ -19,7 +20,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
@@ -63,6 +64,13 @@ SKINS = (
 
 BRIDGE = BridgeSync()
 EXECUTOR = ThreadPoolExecutor(max_workers=6, thread_name_prefix="village-worker")
+
+# 실행 중인 서버 PID (stop.bat 이 이 파일을 읽어 깔끔하게 종료한다). 런타임 파일이라 커밋하지 않는다.
+PID_FILE = BASE_DIR / ".village.pid"
+# main() 에서 uvicorn.Server 를 담아 둔다 — /api/shutdown 이 should_exit 로 정상 종료를 요청한다.
+_UVICORN_SERVER: dict[str, object] = {"server": None}
+# 테스트에서 실제 프로세스 종료 대신 호출되는 대체 콜백 (None 이면 실제 종료)
+_shutdown_hook: Optional[Callable[[], None]] = None
 
 _STATE_LOCK = threading.Lock()
 _STATE_VERSION = 0
@@ -1065,6 +1073,99 @@ def api_bridge_archive(payload: ArchiveRequest):
     return {"result": res, "bridge": BRIDGE.status()}
 
 
+# ---------------------------------------------------------------- 서버 종료
+
+_TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _normalize_host(host: Optional[str]) -> str:
+    h = (host or "").strip().lower()
+    if h.startswith("[") and h.endswith("]"):
+        h = h[1:-1]
+    if h.startswith("::ffff:"):  # IPv4-mapped IPv6
+        h = h[7:]
+    if "%" in h:  # IPv6 zone id (예: fe80::1%eth0)
+        h = h.split("%", 1)[0]
+    return h
+
+
+def shutdown_client_allowed(host: Optional[str], bound_host: Optional[str] = None) -> bool:
+    """종료 요청을 허용할 클라이언트인지 판별한다.
+
+    허용: 루프백(127.0.0.0/8, ::1), 사설망(10/8·172.16/12·192.168/16·fc00::/7 등),
+    Tailscale CGNAT(100.64.0.0/10), 그리고 바인딩한 HOST IP 자체.
+    그 외 공인 IP 는 403.
+    """
+    h = _normalize_host(host)
+    if not h:
+        return False
+    if h == "localhost":
+        return True
+    if h == "testclient":  # FastAPI TestClient 기본 호스트: 테스트 훅이 있을 때만 허용
+        return _shutdown_hook is not None
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        return False
+    if ip.is_loopback or ip.is_private or ip.is_link_local:
+        return True
+    if ip.version == 4 and ip in _TAILSCALE_NET:
+        return True
+    bound = _normalize_host(bound_host if bound_host is not None else os.environ.get("HOST"))
+    if bound and bound not in ("0.0.0.0", "::", "*"):
+        try:
+            if ipaddress.ip_address(bound) == ip:
+                return True
+        except ValueError:
+            pass
+    return False
+
+
+def _write_pid_file() -> None:
+    try:
+        PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _remove_pid_file() -> None:
+    try:
+        if PID_FILE.exists() and PID_FILE.read_text(encoding="utf-8").strip() == str(os.getpid()):
+            PID_FILE.unlink()
+    except OSError:
+        pass
+
+
+def _shutdown_worker(delay: float = 0.4) -> None:
+    """응답을 돌려보낸 뒤 잠시 기다렸다가 서버를 정상 종료하고, 안 되면 강제 종료한다."""
+    time.sleep(delay)
+    hook = _shutdown_hook
+    if hook is not None:
+        try:
+            hook()
+        except Exception:
+            pass
+        return
+    server = _UVICORN_SERVER.get("server")
+    if server is not None:
+        try:
+            server.should_exit = True  # type: ignore[attr-defined]
+        except Exception:
+            pass
+        time.sleep(2.0)  # 정상 종료를 기다린 뒤, 남아 있으면 강제 종료
+    _remove_pid_file()
+    os._exit(0)
+
+
+@app.post("/api/shutdown")
+def api_shutdown(request: Request):
+    client_host = request.client.host if request.client else None
+    if not shutdown_client_allowed(client_host, os.environ.get("HOST")):
+        raise HTTPException(403, "로컬 또는 사설 네트워크에서만 서버를 종료할 수 있어요.")
+    threading.Thread(target=_shutdown_worker, daemon=True, name="village-shutdown").start()
+    return {"ok": True, "message": "서버를 종료하는 중입니다."}
+
+
 # ---------------------------------------------------------------- 오류 처리 / 정적 파일
 
 @app.exception_handler(db.ConfigError)
@@ -1099,7 +1200,7 @@ def main() -> None:
             print(f"  · 우편함 자동 git 동기화: 꺼짐 ({gi['reason']})")
     if host == "0.0.0.0":
         print("  · 같은 와이파이의 폰에서는 PC의 내부 IP 주소로 접속하세요")
-    print("  · 종료: Ctrl+C")
+    print("  · 종료: Ctrl+C 또는 화면의 ⏻ 종료 버튼")
     print("=" * 60)
     if (os.environ.get("VILLAGE_OPEN_BROWSER") or "0") == "1":
         def _open():
@@ -1112,7 +1213,14 @@ def main() -> None:
                 pass
 
         threading.Thread(target=_open, daemon=True).start()
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    _write_pid_file()
+    try:
+        server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="info"))
+        _UVICORN_SERVER["server"] = server
+        server.run()
+    finally:
+        _UVICORN_SERVER["server"] = None
+        _remove_pid_file()
 
 
 if __name__ == "__main__":

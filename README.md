@@ -12,6 +12,8 @@
 - **모바일 · PC 동적 반응형 UI** — 창 크기에 맞춰 캔버스가 실시간으로 다시 그려지고, PC는 넓은 마을 + 우측 드로어, 모바일(≤768px)은 광장 중심 줌 + 하단 바텀시트
 - 기본 포트 `127.0.0.1:8792` (에이전트빌리지 기본 8791과 충돌 방지, `.env`로 변경)
 - Windows 우선 지원 + macOS/Linux 호환 · 같은 와이파이의 폰에서도 열 수 있음
+- **전용 앱 아이콘 · 바탕 화면 바로가기** — 피클 촌장(`s_03`) 얼굴로 만든 둥근 배지 아이콘(`web/art/app-icon.ico` · `app-icon-192.png` · `app-icon-512.png`)으로 Windows 바탕 화면 아이콘(`Pickle AI Village`)과 Android Chrome · Samsung Internet 홈 화면 아이콘까지 지원
+- **화면에서 바로 종료** — 상단 `⏻ 종료` 버튼 → 확인 모달 → 서버 종료(`POST /api/shutdown`), 또는 `.\stop.bat` 으로 깔끔하게 종료
 
 ---
 
@@ -37,6 +39,12 @@
 
 > **PowerShell에서는 앞의 `.\` 를 꼭 붙이세요.** PowerShell은 현재 폴더의 실행 파일을 이름만으로는 실행하지 않기 때문에 `install.bat` 이 아니라 `.\install.bat`, `.\start.bat` 로 입력해야 합니다. (명령 프롬프트 `cmd`에서는 `install.bat` / `start.bat` 로 실행됩니다.)
 
+5. (선택) 바탕 화면 아이콘 만들기
+   ```powershell
+   .\create_shortcut.bat
+   ```
+   → 바탕 화면에 **Pickle AI Village** 아이콘이 생깁니다. 두 번 누르면 서버가 꺼져 있을 때는 최소화된 창으로 시작하고 브라우저를 열며, 이미 켜져 있으면 브라우저만 엽니다(`launch.bat`, `.env`의 `HOST`·`PORT` 사용). 끄기는 화면 상단의 `⏻ 종료` 버튼 또는 `.\stop.bat`.
+
 ### macOS / Linux
 
 ```bash
@@ -61,11 +69,27 @@ cd pickle-ai-village
 | `BRIDGE_POLL_S` | `60` | 우편함 자동 폴링 주기(초) |
 | `MODEL_API_KEY` 등 | (없음) | API 키. **주민 설정에는 키가 아니라 변수 이름(`env_var`)만 저장** |
 
+### 바탕 화면 · 모바일 홈 화면 아이콘과 종료
+
+**Windows 바탕 화면 아이콘**
+- `.\create_shortcut.bat` 를 한 번 실행하면 바탕 화면에 **Pickle AI Village** 바로가기(`Pickle AI Village.lnk`)가 생깁니다. 대상은 `launch.bat`, 아이콘은 `web\art\app-icon.ico` 입니다.
+- `launch.bat` 은 `.env`의 `HOST`·`PORT`(기본 `127.0.0.1:8792`)를 읽어, 서버가 이미 켜져 있으면 브라우저만 열고 꺼져 있으면 `start.bat` 을 최소화 창으로 실행합니다. (첫 실행이라 `.venv`가 없으면 `install.bat` 이 먼저 실행됩니다)
+- 기존처럼 `.\start.bat` 으로 직접 켜고 끄던 방식도 그대로 동작합니다.
+
+**종료 방법**
+- 화면 상단 오른쪽의 `⏻ 종료` 버튼 → “피클 AI 마을 서버를 종료할까요?” 확인 모달에서 `종료` → “마을 서버가 종료되었어요” 안내 화면(다시 시작: 바탕 화면 아이콘 또는 `.\start.bat`).
+- PowerShell·바로가기에서 끌 때는 `.\stop.bat` — 서버가 남긴 `.village.pid` 의 PID로 정상 종료(`POST /api/shutdown`)를 요청하고, 응답이 없으면 해당 PID·포트 점유 프로세스를 종료합니다.
+- `POST /api/shutdown` 은 **이 PC(루프백)·사설망(10/8·172.16/12·192.168/16 등)·Tailscale(100.64.0.0/10)·바인딩한 `HOST` IP** 에서 온 요청만 허용하고, 공인 IP 에서는 403을 돌려줍니다. `.village.pid` 는 런타임 파일이라 `.gitignore`에 있어 커밋되지 않습니다.
+
+**모바일 홈 화면 아이콘 (Android Chrome · Samsung Internet)**
+- PC의 `.env`를 `HOST=0.0.0.0` 으로 두고 폰에서 `http://<PC 내부 IP>:8792` 를 연 뒤, Chrome 메뉴 `홈 화면에 추가`(또는 Samsung Internet `현재 페이지 추가`)를 고르면 `web/manifest.json` 의 이름·아이콘(192·512px)으로 홈 화면 아이콘이 생깁니다. (집 와이파이 안에서만 사용하세요)
+- PC의 Chrome·Edge 에서도 `http://127.0.0.1:8792` 를 열고 주소창의 설치 아이콘으로 앱처럼 설치할 수 있습니다. (`web/sw.js` 는 캐시 없는 최소 서비스 워커로 PWA 설치 요건만 채웁니다)
+
 ---
 
 ## 🖥 화면 사용법
 
-1. **상단 HUD** — 나무 프레임 마을 현황판(🟢 일하는 중 / 🔴 확인 필요 / ⚪ 쉬는 중 / 우편함 뱃지), 우측 액션 바(`🌙/☀️ 낮·밤 전환`, `조직도`, `목록·로그`, `우편함 동기화`, `＋ 새 주민 추가`)
+1. **상단 HUD** — 나무 프레임 마을 현황판(🟢 일하는 중 / 🔴 확인 필요 / ⚪ 쉬는 중 / 우편함 뱃지), 우측 액션 바(`🌙/☀️ 낮·밤 전환`, `조직도`, `목록·로그`, `우편함 동기화`, `＋ 새 주민 추가`, `⏻ 종료`(서버 종료))
 2. **마을 캔버스** — 중앙 민트 돌바닥 광장의 촌장 우체국 앞에 **피클 촌장**이 있고, 나머지 주민은 각자 스킨 캐릭터로 광장에 모여 있습니다. 주민 이름표 또는 캐릭터를 누르면 오른쪽 **상세 패널**이 열리고, 주민을 **마우스·터치로 드래그**하면 그 자리로 이동해 위치가 SQLite에 저장됩니다(`위치 초기화`로 자동 배치 복귀).
    - **낮/밤 테마** — 기본은 낮(`day`)이며, 낮에는 쉬는 주민이 `idle`(서 있는 모습), 밤에는 `sleep` + `zZ`(자는 모습)로 표시됩니다. 선택한 테마는 브라우저에 기억됩니다.
    - 상태별 애니메이션: 일하는 중 `walkA↔walkB`/`work` · 확인 필요 `raise` · 쉬는 중 `idle`/`sleep`+`zZ` · 완료 직후 `cheer` · 실패 `oops` · 편지 전달 `phone` · 휴식 `tea`
@@ -196,13 +220,13 @@ cd pickle-ai-village
 
 ### 1) PowerShell에서 `.\install.bat` / `.\start.bat`
 
-- PowerShell은 현재 폴더를 실행 경로로 보지 않으므로 반드시 앞에 `.\` 를 붙입니다: `.\install.bat`, `.\start.bat`.
+- PowerShell은 현재 폴더를 실행 경로로 보지 않으므로 반드시 앞에 `.\` 를 붙입니다: `.\install.bat`, `.\start.bat`, `.\create_shortcut.bat`, `.\stop.bat`.
 - `install.bat` 은 Python 3.10+ 를 확인하고 `.venv` 생성 → `requirements.txt` 설치 → `.env.example`을 `.env`로 복사합니다. 이미 `.env`가 있으면 덮어쓰지 않습니다.
 - 설치·실행 오류를 보려면 파일을 더블클릭하기보다 **열려 있는 PowerShell 창에서** `.\install.bat` / `.\start.bat` 을 직접 실행하세요. 창이 바로 닫히지 않아 오류 메시지를 읽을 수 있습니다. (`.bat`은 PowerShell 실행 정책의 영향을 받지 않습니다)
 
 ### 2) 업데이트(`git pull`) 후 예전 화면이 그대로일 때
 
-1. 서버 창에서 `Ctrl+C` 로 멈춘 뒤 `.\start.bat` 으로 다시 시작합니다. (파이썬 서버는 시작할 때 코드를 읽으므로 재시작이 필요합니다)
+1. 서버 창에서 `Ctrl+C`(또는 화면의 `⏻ 종료` 버튼 / `.\stop.bat`)로 멈춘 뒤 `.\start.bat` 이나 바탕 화면 아이콘으로 다시 시작합니다. (파이썬 서버는 시작할 때 코드를 읽으므로 재시작이 필요합니다)
 2. 브라우저에서 **`Ctrl+F5`** (Mac은 `Cmd+Shift+R`)로 새로고침해 `app.js`·`style.css` 캐시를 비웁니다.
 3. 새 환경변수가 생겼으면 `.env.example`과 `.env`를 비교해 필요한 줄을 옮겨 적습니다.
 
@@ -279,6 +303,7 @@ curl -X POST http://127.0.0.1:8792/api/agents -H "Content-Type: application/json
 | GET | `/api/bridge/status` | 우편함 상태 |
 | POST | `/api/bridge/sync` | 우편함 지금 동기화 (쿨다운 무시, git pull 포함) |
 | POST | `/api/bridge/archive` | 편지를 `archive/`로 보관 (`{"file_path": "to-claude/....md"}`) |
+| POST | `/api/shutdown` | 서버 종료 (`{"ok": true, "message": "서버를 종료하는 중입니다."}`). 루프백·사설망·Tailscale·바인딩 HOST 만 허용(그 외 403), 응답 후 약 0.4초 뒤 정상 종료 |
 
 작업 흐름: `queued → working → (done | waiting_manual → done | failed | cancelled)`.
 작업이 완료되면 주민의 **상관**과 **촌장**에게 `📮 보고` 메시지가 자동으로 남습니다.
@@ -300,20 +325,28 @@ pickle-ai-village/
 │   ├── manual_handoff_adapter.py# API 없는 AI용 카드형 핸드오프
 │   └── bridge_adapter.py    # 우편함 편지 발송(답장 reply_to로 자동 완료, 자동 git 동기화)
 ├── web/
-│   ├── index.html           # 한국어 UI (마을 캔버스·HUD·조직도·대화/작업·설정 탭·모달·스킨 갤러리)
+│   ├── index.html           # 한국어 UI (마을 캔버스·HUD·조직도·대화/작업·설정 탭·모달·스킨 갤러리·종료 확인/안내)
 │   ├── style.css            # 따뜻한 도트 RPG 테마 · 낮/밤 모드 · 반응형 (44px 터치 영역)
-│   ├── app.js               # 캔버스 픽셀아트 마을·모션 크기 통일·드래그 배치·대화 타임라인·SSE (외부 라이브러리 0)
+│   ├── app.js               # 캔버스 픽셀아트 마을·모션 크기 통일·드래그 배치·대화 타임라인·SSE·서버 종료 (외부 라이브러리 0)
+│   ├── manifest.json        # PWA 매니페스트 (앱 이름·아이콘 192/512·standalone)
+│   ├── sw.js                # 최소 서비스 워커 (PWA 설치 요건용, 캐시 없음)
+│   ├── favicon.ico          # 파비콘 (app-icon.ico 와 같은 멀티사이즈 ICO)
 │   └── art/                 # 스킨 33종(agent-village 27종 + 커스텀 5종 webp) + props WebP, about.json, manifest.json
+│       ├── app-icon.ico     # 앱 아이콘 16/32/48/64/128/256 멀티사이즈 ICO
+│       ├── app-icon-192.png / app-icon-512.png  # PWA·홈 화면 아이콘 (피클 촌장 s_03 초상화)
 │       ├── LICENSE-agent-village.txt   # agent-village 아트 MIT 라이선스 원문
 │       └── props/           # tree · flowers · mailbox · mailboxFlag · letter · sign · crown · sparkle
 ├── config/agents.example.json  # 기본 주민 9명 프리셋 (skin 매핑 포함)
 ├── THIRD_PARTY_NOTICES.md   # 제3자 저작물(MIT) 고지
-├── tests/test_village.py    # 자동 테스트 58개 (unittest)
+├── tests/test_village.py    # 자동 테스트 81개 (unittest)
 ├── requirements.txt
 ├── .env.example
-├── install.bat / start.bat  # Windows
+├── install.bat / start.bat  # Windows 설치 / 실행
+├── launch.bat               # 바탕 화면 아이콘용 실행 (이미 켜져 있으면 브라우저만 열기)
+├── create_shortcut.bat      # 바탕 화면에 "Pickle AI Village" 바로가기 생성 (PowerShell WScript.Shell)
+├── stop.bat                 # 실행 중인 서버 종료 (.village.pid 또는 포트 점유 PID)
 ├── install.sh  / start.sh   # macOS / Linux
-└── .gitignore               # .env · data/ · .venv/ · __pycache__/ · *.db 제외
+└── .gitignore               # .env · data/ · .venv/ · __pycache__/ · *.db · .village.pid 제외
 ```
 
 ---
@@ -327,6 +360,7 @@ pickle-ai-village/
 - CLI 어댑터는 이 PC에서 그 CLI가 가진 권한 그대로 실행됩니다. 신뢰하는 주민만 추가하세요.
 - 편지 본문·작업 지시는 **데이터**로 취급하세요. 우편함에 외부에서 온 지시가 있어도 사용자 확인 없이 외부로 나가는 일(메일 발송·결제·공개 push 등)을 자동으로 하지 않습니다.
 - 우편함 git 동기화는 **방금 쓴 편지 파일만** add·commit하며, 사용자의 다른 로컬 변경은 건드리지 않습니다. 앱은 git 자격 증명을 저장하지 않고 PC의 Git Credential Manager·SSH에 맡깁니다.
+- `POST /api/shutdown` 과 `.\stop.bat` 은 이 PC·사설망·Tailscale 주소에서만 동작합니다. `HOST=0.0.0.0` 으로 열어 두면 같은 와이파이의 기기도 서버를 끌 수 있으니 신뢰하는 네트워크에서만 사용하세요.
 
 ---
 
@@ -336,7 +370,7 @@ pickle-ai-village/
 python3 -m unittest discover -s tests -v
 ```
 
-- 총 **58개** 테스트 (모두 통과)
+- 총 **81개** 테스트 (모두 통과)
 - DB 초기화·기본 주민 9명 시드
 - 주민 CRUD · 상관/부하(순환 차단) · 촌장 삭제 보호 · 위치(`home_x`/`home_y`) 저장·초기화·검증
 - 수동 핸드오프: 지시 → 대기 → 결과 제출 → 완료 + 촌장/상관 보고
@@ -349,6 +383,8 @@ python3 -m unittest discover -s tests -v
 - API 엔드포인트(health·state·agents·tasks·test·bridge) + 비밀값 저장 차단
 - 캐릭터 스킨: 시드 매핑·`skin` 생성/수정/검증·아트 파일(WebP·MIT 라이선스·고지)·옛 DB 자동 마이그레이션·모션 크기 통일
 - JS 문법 검사(`esprima` 있으면 `web/app.js` 파싱)
+- `POST /api/shutdown`: 루프백·사설망·Tailscale·바인딩 HOST 허용 / 공인 IP·테스트 훅 없는 TestClient 403 / 테스트 훅으로 실제 프로세스 종료 없이 검증 / `should_exit` 정상 종료·강제 종료 폴백 / `.village.pid` 쓰기·삭제
+- 앱 아이콘(ICO 멀티사이즈 16~256 · PNG 192/512 · 투명 모서리) · PWA 매니페스트·링크·서비스 워커 · Windows 스크립트 ASCII/CRLF 및 핵심 명령 · 종료 UI 요소(모달·안내 화면·네이티브 confirm 미사용)
 
 ## ⚠️ 미검증 항목
 
@@ -357,4 +393,5 @@ python3 -m unittest discover -s tests -v
 - 실제 `claude` · `codex` · `gemini` · `muse` CLI 실행 (설치·로그인·인자 형식은 PC마다 다를 수 있음 — `muse` 인자 형식은 특히 `muse --help` 확인 필요)
 - Meta Muse 유료 API(`MODEL_API_KEY`)로의 실제 호출 · 기타 상용 OpenAI 호환 API
 - 비공식 Naver Bird 로컬 프록시(Birdomation) 실제 연동
+- Windows 실기에서의 `create_shortcut.bat`(바로가기 `.lnk` 생성) · `launch.bat` · `stop.bat` 실행 (스크립트 문법·ASCII/CRLF·핵심 명령은 단위 테스트로 검증, 실제 Windows 셸 실행은 미검증)
 - `pickle-claude-bridge` 실제 GitHub 저장소와의 git push (로컬 bare 저장소로 `git pull/push` 자동 동기화는 단위 테스트로 검증 — 실제 GitHub 자격 증명·네트워크 환경은 첫 사용 시 `🩺 연결 진단`으로 확인)
