@@ -1427,7 +1427,7 @@
     if (st === 'working') return sp.paused ? 'work' : (Math.floor(sp.stepPhase) % 2 < 1 ? 'walkA' : 'walkB');
     if (st === 'needs_input') return 'raise';
     if (sp.teaUntil && now < sp.teaUntil) return 'tea';
-    return 'sleep';
+    return state.theme === 'night' ? 'sleep' : 'idle';
   }
 
   // ------------------------------------------------------------ 그리기 헬퍼
