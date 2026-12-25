@@ -65,8 +65,11 @@ class CliAdapter(AgentAdapter):
         is_win_shim = os.name == "nt" and exe.lower().endswith((".cmd", ".bat"))
         if has_placeholder and is_win_shim and any("\n" in prompt or '"' in prompt for _ in [0]):
             stem = Path(exe).stem.lower()
-            if stem in ("claude", "gemini"):
+            if stem == "claude":
                 return [exe, *[a for a in args if a != "{prompt}"]], prompt
+            if stem == "gemini":
+                # gemini CLI는 -p 뒤에 인자 값이 필수이므로 빈 문자열을 주고 본문은 stdin으로 넘긴다.
+                return [exe, *["" if a == "{prompt}" else a for a in args]], prompt
             if stem == "codex":
                 return [exe, *["-" if a == "{prompt}" else a for a in args]], prompt
         if has_placeholder:
