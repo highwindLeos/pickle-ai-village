@@ -51,7 +51,9 @@ cd pickle-ai-village
 | `HOST` | `127.0.0.1` | 접속 주소. 같은 와이파이의 폰에서 보려면 `0.0.0.0` |
 | `PORT` | `8792` | 포트 |
 | `BRIDGE_DIR` | (빈 값) | GitHub 우편함 저장소(`pickle-claude-bridge` 등) 로컬 클론 경로. 비우면 우편함 기능만 꺼짐 |
-| `BRIDGE_GIT_COMMIT` / `BRIDGE_GIT_PUSH` | `0` | 우편함에 편지를 쓸 때 로컬 git commit / push 여부 |
+| `BRIDGE_GIT_SYNC` | (비움 = 자동) | 우편함 자동 git 동기화. `BRIDGE_DIR`이 origin 리모트가 있는 git 저장소면 자동 켜짐. `0`/`false`/`off`/`no`로 끔 |
+| `BRIDGE_GIT_INTERVAL_S` | `30` | 수신 폴링에서 `git pull` 하는 최소 간격(초). 안전 최소 5초 |
+| `BRIDGE_GIT_COMMIT` / `BRIDGE_GIT_PUSH` | `0` | (예전 수동 플래그) `BRIDGE_GIT_SYNC=0`으로 자동 동기화를 끈 경우에만 로컬 commit / push |
 | `BRIDGE_POLL_S` | `60` | 우편함 자동 폴링 주기(초) |
 | `MODEL_API_KEY` 등 | (없음) | API 키. **주민 설정에는 키가 아니라 변수 이름(`env_var`)만 저장** |
 
@@ -146,6 +148,19 @@ cd pickle-ai-village
    ```
 3. 앱을 다시 시작하면 상단 `📮 우편함 연결` 이 켜집니다. (60초마다 자동 폴링, `POST /api/bridge/sync`로 수동 동기화)
 
+### 자동 Git 동기화 (기본 켜짐)
+
+`BRIDGE_DIR`이 **origin 리모트가 있는 git 저장소**이고 PC에 `git`이 있으면 별도 설정 없이 자동으로 켜집니다. (끄려면 `.env`에 `BRIDGE_GIT_SYNC=0`, 최소 pull 간격은 `BRIDGE_GIT_INTERVAL_S`, 기본 30초)
+
+- **발신 시 (편지를 쓴 직후)** — 공유 락 안에서 `git pull --rebase --autostash` → **방금 쓴 편지 파일만** `git add` → `git commit -m "village: letter to <받는이>"` → `git push`. 사용자의 다른 로컬 변경(미커밋·스테이징된 파일)은 스테이징·커밋하지 않습니다.
+- **수신 폴링 시** — `BRIDGE_POLL_S` 폴링에서 `BRIDGE_GIT_INTERVAL_S` 쿨다운마다 `git pull --rebase --autostash`. 실패해도 로그·진단에만 남기고 로컬 편지 스캔은 계속합니다. 충돌로 멈춘 rebase는 자동으로 `rebase --abort` 합니다. `POST /api/bridge/sync` 수동 동기화는 쿨다운을 무시하고 바로 pull합니다.
+- **실패해도 편지는 안전** — push가 실패하면 편지는 로컬에 남고 작업은 `✋ 확인 대기` 상태를 유지하며, 안내 메타(`bridge_git_pushed`, `bridge_git_status`, `bridge_git_error`)에 결과가 기록됩니다. 주민 상세의 `🩺 연결 진단`에서 git 저장소·origin·자동 동기화 활성 여부와 최근 pull/push 상태·오류를 확인할 수 있습니다.
+- **전제 조건 (PC에서 한 번만)** — PC에 Git 설치 + `git push`가 프롬프트 없이 되도록 자격 증명 준비:
+  - Windows: Git for Windows에 포함된 **Git Credential Manager**가 첫 push 때 브라우저 로그인으로 토큰을 저장합니다.
+  - macOS: **Keychain** 자격 증명 또는 SSH 키.
+  - SSH 리모트(`git@github.com:...`)라면 **SSH 키가 ssh-agent에 등록**돼 있어야 합니다.
+  - 앱은 자격 증명 입력에서 멈추지 않도록 `GIT_TERMINAL_PROMPT=0`으로 git을 실행하므로, 로그인이 안 돼 있으면 push가 실패로 기록됩니다. 로컬 클론에서 `git pull` / `git push`가 한 번 성공하는지 확인한 뒤 사용하세요.
+
 ### 우편함 규칙
 
 - 폴더: `to-pickle/`(피클), `to-claude/`(Claude Code), `to-gemini/`(Gemini), `to-<이름>/`(자유), `archive/`
@@ -167,7 +182,7 @@ cd pickle-ai-village
 - **답장 자동 완료**: 대기 중인 `bridge` 작업의 편지 경로와 `reply_to`가 같으면 그 작업이 자동으로 완료 처리되고 촌장·상관에게 보고됩니다.
 - **보내는 편지**: 주민의 어댑터를 `bridge`(우편함 편지)로 두면 지시를 편지로 써서 해당 폴더에 넣습니다.
 - 이미 동기화한 편지는 중복 처리하지 않고, 앱이 보낸 편지(발신 기록 있음)도 다시 읽지 않습니다. 앱은 편지를 고치거나 지우지 않습니다 — `보관`만 `archive/`로 옮깁니다.
-- git 자동화는 기본 꺼짐(파일만 씀). `.env`에서 `BRIDGE_GIT_COMMIT=1`(로컬 커밋), `BRIDGE_GIT_PUSH=1`(push까지)로 켤 수 있습니다.
+- git 자동 동기화는 `BRIDGE_DIR`이 origin 리모트가 있는 git 저장소이면 **기본 켜짐**입니다. 끄려면 `.env`에 `BRIDGE_GIT_SYNC=0`을 넣으세요(그때는 예전처럼 `BRIDGE_GIT_COMMIT=1`/`BRIDGE_GIT_PUSH=1`로 로컬 커밋·push만 수동으로 켤 수 있습니다).
 
 ---
 
@@ -281,6 +296,7 @@ python -m unittest discover -s tests -v
 - 상관 → 부하 연쇄 전달
 - `openai_compat` · `http_proxy` 모의 HTTP 서버 응답 테스트
 - `bridge_sync` 임시 폴더: 편지 발송 → 답장(`reply_to`) 자동 완료 → 보관
+- `bridge_sync` 자동 git 동기화: 로컬 bare 저장소로 발신 시 편지 파일만 commit·push(타 변경 미포함), 수신 폴링 pull과 쿨다운, `BRIDGE_GIT_SYNC=0`·비저장소 안전 skip, push 실패 시 로컬 보존, 연결 진단
 - `cli` 어댑터: 없는 명령 실패 처리 · `/bin/sh`(또는 `cmd`)로 실제 subprocess 성공 테스트
 - API 엔드포인트(health·state·agents·tasks·test·bridge) + 비밀값 저장 차단
 - 캐릭터 스킨: 시드 매핑·`skin` 생성/수정/검증·아트 파일(WebP·MIT 라이선스·고지)·옛 DB 자동 마이그레이션
@@ -293,4 +309,4 @@ python -m unittest discover -s tests -v
 - 실제 `claude` · `codex` · `gemini` · `muse` CLI 실행 (설치·로그인·인자 형식은 PC마다 다를 수 있음 — `muse` 인자 형식은 특히 `muse --help` 확인 필요)
 - Meta Muse 유료 API(`MODEL_API_KEY`)로의 실제 호출 · 기타 상용 OpenAI 호환 API
 - 비공식 Naver Bird 로컬 프록시(Birdomation) 실제 연동
-- `pickle-claude-bridge` 실제 GitHub 저장소와의 git push (`BRIDGE_GIT_PUSH=1` 사용 시)
+- `pickle-claude-bridge` 실제 GitHub 저장소와의 git push (로컬 bare 저장소로 `git pull/push` 자동 동기화는 단위 테스트로 검증 — 실제 GitHub 자격 증명·네트워크 환경은 첫 사용 시 `🩺 연결 진단`으로 확인)

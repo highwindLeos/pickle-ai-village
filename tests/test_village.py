@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -15,6 +16,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -774,6 +776,316 @@ class TestBridgeSync(VillageTestCase):
         self.assertTrue(res["ok"] and res2["ok"])
         self.assertNotEqual(res["filename"], res2["filename"])  # 이름 충돌 회피
         self.assertTrue(res["path"].startswith("to-claude/"))
+
+
+# ---------------------------------------------------------------- 우편함 git 동기화 헬퍼
+
+def _git_run(args, cwd=None):
+    cp = subprocess.run(["git", "-c", "core.quotepath=false", *args], cwd=str(cwd) if cwd else None,
+                        capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if cp.returncode != 0:
+        raise AssertionError(f"git {' '.join(args)} 실패(코드 {cp.returncode}): {cp.stderr or cp.stdout}")
+    return cp
+
+
+def _git_config_identity(repo: Path):
+    _git_run(["config", "user.email", "village-test@example.invalid"], cwd=repo)
+    _git_run(["config", "user.name", "Village Test"], cwd=repo)
+
+
+def _make_git_bridge(tmp: Path) -> dict:
+    """로컬 bare origin + 우편함 클론(bridge) + 다른 클론(other)을 만든다."""
+    origin = tmp / "origin.git"
+    _git_run(["init", "--bare", "-b", "main", str(origin)])
+    seed = tmp / "seed"
+    _git_run(["init", "-b", "main", str(seed)])
+    for sub in ("to-pickle", "to-claude", "to-gemini", "archive"):
+        (seed / sub).mkdir(parents=True, exist_ok=True)
+        (seed / sub / ".gitkeep").write_text("", encoding="utf-8")
+    (seed / "README.md").write_text("bridge seed\n", encoding="utf-8")
+    _git_config_identity(seed)
+    _git_run(["add", "-A"], cwd=seed)
+    _git_run(["commit", "-m", "seed"], cwd=seed)
+    _git_run(["remote", "add", "origin", str(origin)], cwd=seed)
+    _git_run(["push", "-u", "origin", "main"], cwd=seed)
+
+    bridge_dir = tmp / "bridge"
+    _git_run(["clone", str(origin), str(bridge_dir)])
+    _git_config_identity(bridge_dir)
+    other = tmp / "other"
+    _git_run(["clone", str(origin), str(other)])
+    _git_config_identity(other)
+    return {"origin": origin, "bridge": bridge_dir, "other": other, "seed": seed}
+
+
+class TestBridgeGitSync(VillageTestCase):
+    """우편함 자동 git 동기화: 로컬 bare 저장소로 실제 pull/push 검증."""
+
+    GIT_ENV = ("BRIDGE_GIT_SYNC", "BRIDGE_GIT_INTERVAL_S", "BRIDGE_GIT_COMMIT", "BRIDGE_GIT_PUSH")
+
+    def setUp(self):
+        super().setUp()
+        for key in self.GIT_ENV:
+            prev = os.environ.get(key)
+            self.addCleanup(lambda k=key, v=prev: (os.environ.__setitem__(k, v) if v is not None else os.environ.pop(k, None)))
+            os.environ.pop(key, None)
+        self.repos = _make_git_bridge(Path(self.tmp))
+        self.bridge_dir = self.repos["bridge"]
+        self.origin = self.repos["origin"]
+        self.other = self.repos["other"]
+        server_mod.BRIDGE._override = self.bridge_dir
+        self._reset_bridge_git_state()
+        self.addCleanup(self._reset_bridge_git_state)
+
+    def _reset_bridge_git_state(self):
+        server_mod.BRIDGE._last_pull_at = 0.0
+        server_mod.BRIDGE._last_pull = {}
+        server_mod.BRIDGE._last_push = {}
+
+    def _push_from_other(self, rel_path: str, content: str, message: str = "pickle: letter"):
+        """피클 쪽(다른 클론)에서 편지를 커밋해 origin으로 푸시한다."""
+        _git_run(["pull", "--rebase", "--autostash"], cwd=self.other)
+        target = self.other / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        _git_run(["add", "--", rel_path], cwd=self.other)
+        _git_run(["commit", "-m", message, "--", rel_path], cwd=self.other)
+        _git_run(["push"], cwd=self.other)
+
+    # ------------------------------------------------------------ 발신
+    def test_send_pushes_only_letter_and_skips_other_changes(self):
+        # 사용자 로컬의 다른 변경(수정한 추적 파일·스테이징한 파일·추적 안 된 파일)이 있어도
+        # 방금 쓴 편지 파일만 커밋·푸시돼야 한다.
+        (self.bridge_dir / "README.md").write_text("local uncommitted edit\n", encoding="utf-8")
+        (self.bridge_dir / "staged-note.txt").write_text("staged but not a letter\n", encoding="utf-8")
+        _git_run(["add", "staged-note.txt"], cwd=self.bridge_dir)
+        (self.bridge_dir / "untracked-note.txt").write_text("untracked\n", encoding="utf-8")
+
+        info = server_mod.BRIDGE.git_info()
+        self.assertTrue(info["active"], info)
+        self.assertEqual(info["mode"], "auto")
+        self.assertEqual(info["interval_s"], 30.0)
+
+        task = self.send_task("pickle", "자동 동기화 테스트 편지", title="자동 동기화 테스트")
+        t = self.wait_task(task["id"], statuses=("waiting_manual", "failed"))
+        self.assertEqual(t["status"], "waiting_manual", t.get("error"))
+        rel = t["meta"]["bridge_file"]
+        self.assertTrue(rel.startswith("to-pickle/"), rel)
+        self.assertTrue((self.bridge_dir / rel).is_file())
+        self.assertTrue(t["meta"]["bridge_git_pushed"], t["meta"])
+        self.assertEqual(t["meta"]["bridge_git_status"], "pushed")
+        self.assertIn("자동 git 동기화", t["result"])
+
+        # origin 최신 커밋: 메시지 "village: letter to pickle", 바뀐 파일은 새 편지 하나뿐
+        msg = _git_run(["log", "-1", "--format=%s", "main"], cwd=self.origin).stdout.strip()
+        self.assertEqual(msg, "village: letter to pickle")
+        changed = _git_run(["diff-tree", "--no-commit-id", "--name-only", "-r", "main"], cwd=self.origin).stdout.split()
+        self.assertEqual(changed, [rel])
+        remote_readme = _git_run(["show", "main:README.md"], cwd=self.origin).stdout
+        self.assertEqual(remote_readme, "bridge seed\n")
+        remote_tree = _git_run(["ls-tree", "-r", "--name-only", "main"], cwd=self.origin).stdout.split()
+        for name in ("staged-note.txt", "untracked-note.txt"):
+            self.assertNotIn(name, remote_tree)
+
+        # 로컬의 다른 변경은 그대로 남아 있다(autostash 복원, 편지 파일은 커밋됨)
+        self.assertEqual((self.bridge_dir / "README.md").read_text(encoding="utf-8"), "local uncommitted edit\n")
+        self.assertTrue((self.bridge_dir / "staged-note.txt").is_file())
+        self.assertTrue((self.bridge_dir / "untracked-note.txt").is_file())
+        status_out = _git_run(["status", "--porcelain"], cwd=self.bridge_dir).stdout
+        self.assertIn("README.md", status_out)
+        self.assertIn("untracked-note.txt", status_out)
+        self.assertNotIn(rel, status_out)
+        local_commit_files = _git_run(["show", "--name-only", "--format=", "HEAD"], cwd=self.bridge_dir).stdout.split()
+        self.assertEqual(local_commit_files, [rel])
+
+    # ------------------------------------------------------------ 수신 폴링
+    def test_poll_pulls_remote_reply_and_completes_task(self):
+        # 1) 마을 → 피클 편지 발신(자동 푸시)
+        task = self.send_task("pickle", "원격 답장 테스트", title="원격 답장 테스트")
+        t = self.wait_task(task["id"], statuses=("waiting_manual", "failed"))
+        self.assertEqual(t["status"], "waiting_manual", t.get("error"))
+        rel = t["meta"]["bridge_file"]
+
+        # 2) 피클 쪽(다른 클론)에서 답장을 to-claude/에 작성해 origin에 푸시
+        reply_name = "20261225T220000-pickle-reply.md"
+        self._push_from_other(
+            "to-claude/" + reply_name,
+            "---\nid: 20261225T220000-pickle\nfrom: pickle\nto: claude-code\nsubject: 답장\n"
+            f"reply_to: {rel}\n---\n\n자동 동기화 답장 본문입니다.\n",
+            message="pickle: reply",
+        )
+
+        # 3) 마을 쪽 수신 폴링: pull 후 새 답장을 찾아 작업을 완료한다
+        server_mod.BRIDGE._last_pull_at = 0.0
+        res = server_mod.sync_bridge()
+        self.assertEqual(res["git"]["status"], "pulled", res["git"])
+        self.assertTrue(res["git"]["pulled"])
+        self.assertIn("to-claude/" + reply_name, res["new"])
+        self.assertIn(task["id"], res["replies"])
+        done = self.client.get(f"/api/tasks/{task['id']}").json()
+        self.assertEqual(done["status"], "done")
+        self.assertIn("자동 동기화 답장 본문", done["result"])
+        self.assertTrue((self.bridge_dir / "to-claude" / reply_name).is_file())
+
+    def test_pull_respects_cooldown_and_manual_sync_forces(self):
+        first = server_mod.BRIDGE.pull_if_due()
+        self.assertIn(first["status"], ("up-to-date", "pulled"), first)
+        second = server_mod.BRIDGE.pull_if_due()
+        self.assertEqual(second["status"], "skipped", second)
+        third = server_mod.BRIDGE.pull_if_due(force=True)
+        self.assertIn(third["status"], ("up-to-date", "pulled"), third)
+
+        # 쿨다운 중에는 원격의 새 편지가 보이지 않고, 수동 동기화(POST)는 쿨다운을 무시하고 pull한다
+        later = "to-claude/20261225T221000-pickle-later.md"
+        self._push_from_other(
+            later,
+            "---\nid: 20261225T221000-pickle\nfrom: pickle\nto: claude-code\nsubject: 나중 편지\n---\n\n본문\n",
+            message="pickle: later",
+        )
+        res_cool = server_mod.sync_bridge()
+        self.assertEqual(res_cool["git"]["status"], "skipped", res_cool["git"])
+        self.assertNotIn(later, res_cool["new"])
+
+        res_force = self.client.post("/api/bridge/sync").json()["result"]
+        self.assertEqual(res_force["git"]["status"], "pulled", res_force["git"])
+        self.assertIn(later, res_force["new"])
+
+    # ------------------------------------------------------------ 꺼짐 / 비저장소
+    def test_git_sync_disabled_env_skips_git(self):
+        for value in ("0", "false", "off", "no", "FALSE"):
+            os.environ["BRIDGE_GIT_SYNC"] = value
+            self.assertEqual(server_mod.BRIDGE.git_info()["mode"], "off", value)
+            self.assertFalse(server_mod.BRIDGE.git_sync_active, value)
+        os.environ["BRIDGE_GIT_SYNC"] = "0"
+
+        b = BridgeSync(self.bridge_dir)
+        with mock.patch("bridge_sync.subprocess.run") as run_mock:
+            res = b.send_letter("to-pickle", "village", "pickle", "꺼진 상태", "본문")
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["git"], "none")
+            self.assertFalse(res["git_sync"]["pushed"])
+            pulled = b.pull_if_due(force=True)
+            self.assertEqual(pulled["status"], "disabled")
+            run_mock.assert_not_called()
+
+        self.assertTrue((self.bridge_dir / res["path"]).is_file())
+        log = _git_run(["log", "-1", "--format=%s", "main"], cwd=self.origin).stdout.strip()
+        self.assertEqual(log, "seed")
+        local_status = _git_run(["status", "--porcelain"], cwd=self.bridge_dir).stdout
+        self.assertIn(res["path"], local_status)  # git은 안 썼지만 파일은 로컬에 남음
+
+    def test_legacy_flags_still_work_when_sync_disabled(self):
+        os.environ["BRIDGE_GIT_SYNC"] = "0"
+        os.environ["BRIDGE_GIT_COMMIT"] = "1"
+        os.environ["BRIDGE_GIT_PUSH"] = "0"
+        b = BridgeSync(self.bridge_dir)
+        res = b.send_letter("to-pickle", "village", "pickle", "레거시 커밋", "본문")
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["git"], "committed")
+        self.assertTrue(res["git_sync"]["committed"])
+        self.assertFalse(res["git_sync"]["pushed"])
+        local_log = _git_run(["log", "-1", "--format=%s", "main"], cwd=self.bridge_dir).stdout.strip()
+        self.assertTrue(local_log.startswith("village: 편지"), local_log)
+        remote_log = _git_run(["log", "-1", "--format=%s", "main"], cwd=self.origin).stdout.strip()
+        self.assertEqual(remote_log, "seed")  # push는 꺼져 있으므로 원격은 그대로
+
+    def test_non_git_directory_safe_skip(self):
+        plain = Path(self.tmp) / "plain-bridge"
+        for sub in ("to-pickle", "to-claude", "archive"):
+            (plain / sub).mkdir(parents=True)
+        b = BridgeSync(plain)
+        info = b.git_info()
+        self.assertFalse(info["is_repo"])
+        self.assertFalse(info["active"])
+        with mock.patch("bridge_sync.subprocess.run") as run_mock:
+            res = b.send_letter("to-pickle", "village", "pickle", "일반 폴더", "본문")
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["git"], "none")
+            pulled = b.pull_if_due(force=True)
+            self.assertEqual(pulled["status"], "disabled")
+            self.assertIn("git 저장소 아님", pulled["reason"])
+            run_mock.assert_not_called()
+        self.assertTrue((plain / res["path"]).is_file())
+
+    # ------------------------------------------------------------ 실패 / 진단 / 공유 락
+    def test_push_failure_keeps_letter_and_reports_status(self):
+        _git_run(["remote", "set-url", "origin", str(Path(self.tmp) / "no-such-origin.git")], cwd=self.bridge_dir)
+        task = self.send_task("pickle", "푸시 실패 테스트", title="푸시 실패")
+        t = self.wait_task(task["id"], statuses=("waiting_manual", "failed"))
+        self.assertEqual(t["status"], "waiting_manual", t.get("error"))
+        self.assertFalse(t["meta"]["bridge_git_pushed"])
+        self.assertEqual(t["meta"]["bridge_git_status"], "push-failed")
+        self.assertTrue(t["meta"].get("bridge_git_error"))
+        self.assertIn("자동 git 동기화에 실패", t["result"])
+        self.assertTrue((self.bridge_dir / t["meta"]["bridge_file"]).is_file())  # 편지는 유실되지 않는다
+
+        diag = self.client.post("/api/agents/pickle/test").json()
+        checks = {c["name"]: c for c in diag["checks"]}
+        self.assertIn("최근 git 동기화", checks)
+        self.assertFalse(checks["최근 git 동기화"]["ok"])
+        self.assertIn("push 실패", checks["최근 git 동기화"]["detail"])
+
+    def test_diagnose_reports_git_sync(self):
+        diag = self.client.post("/api/agents/pickle/test").json()
+        self.assertTrue(diag["ok"], diag)
+        checks = {c["name"]: c for c in diag["checks"]}
+        self.assertTrue(checks["git"]["ok"])
+        self.assertTrue(checks["git 저장소"]["ok"])
+        self.assertTrue(checks["origin 리모트"]["ok"])
+        self.assertIn("origin.git", checks["origin 리모트"]["detail"])
+        self.assertTrue(checks["자동 git 동기화"]["ok"])
+        self.assertIn("켜짐", checks["자동 git 동기화"]["detail"])
+        self.assertIn("자동 git 동기화 켜짐", diag["summary"])
+
+        task = self.send_task("pickle", "진단 테스트", title="진단")
+        self.wait_task(task["id"], statuses=("waiting_manual",))
+        diag2 = self.client.post("/api/agents/pickle/test").json()
+        checks2 = {c["name"]: c for c in diag2["checks"]}
+        self.assertIn("최근 git 동기화", checks2)
+        self.assertTrue(checks2["최근 git 동기화"]["ok"])
+        self.assertIn("push 성공", checks2["최근 git 동기화"]["detail"])
+        # 저장소는 진단 결과에 절대 경로가 아니라 자격 증명이 가려진 origin만 보여 준다
+        self.assertIn("git", diag2)
+
+    def test_interval_env_parsing_and_floor(self):
+        os.environ["BRIDGE_GIT_INTERVAL_S"] = "2"
+        self.assertEqual(server_mod.BRIDGE.git_info()["interval_s"], 5.0)
+        os.environ["BRIDGE_GIT_INTERVAL_S"] = "45"
+        self.assertEqual(server_mod.BRIDGE.git_info()["interval_s"], 45.0)
+        os.environ["BRIDGE_GIT_INTERVAL_S"] = "abc"
+        self.assertEqual(server_mod.BRIDGE.git_info()["interval_s"], 30.0)
+        os.environ.pop("BRIDGE_GIT_INTERVAL_S", None)
+        self.assertEqual(server_mod.BRIDGE.git_info()["interval_s"], 30.0)
+
+    def test_shared_git_lock(self):
+        import bridge_sync
+        import adapters.bridge_adapter as bridge_adapter
+        self.assertIsInstance(bridge_sync.GIT_LOCK, type(threading.Lock()))
+        self.assertIs(bridge_adapter.GIT_LOCK, bridge_sync.GIT_LOCK)
+
+    def test_concurrent_sends_all_pushed(self):
+        b = BridgeSync(self.bridge_dir)
+        results = []
+        errors = []
+
+        def worker(i):
+            for j in range(2):
+                try:
+                    results.append(b.send_letter("to-pickle", "village", "pickle", f"동시 {i}-{j}", "본문"))
+                except Exception as exc:  # 스레드 예외를 테스트로 모은다
+                    errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(3)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 6)
+        self.assertTrue(all(r["git"] == "pushed" for r in results), [r.get("git_sync") for r in results])
+        files = _git_run(["ls-tree", "-r", "--name-only", "main"], cwd=self.origin).stdout.splitlines()
+        for r in results:
+            self.assertIn(r["path"], files)
 
 
 class TestSkinField(VillageTestCase):

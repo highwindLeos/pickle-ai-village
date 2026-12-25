@@ -398,11 +398,20 @@ def _reply_matches(bridge_file: str, reply_to: str) -> bool:
     return bridge_file.split("/")[-1] == reply_to.split("/")[-1]
 
 
-def sync_bridge() -> dict:
-    """우편함 to-* 폴더를 훑어 새 편지를 기록·알림하고, 답장이면 대기 작업을 완료한다."""
-    result = {"enabled": BRIDGE.enabled, "new": [], "replies": [], "skipped": 0}
+def sync_bridge(force_git_pull: bool = False) -> dict:
+    """우편함 to-* 폴더를 훑어 새 편지를 기록·알림하고, 답장이면 대기 작업을 완료한다.
+
+    자동 git 동기화가 켜져 있으면 먼저 원격 변경을 받아온다(pull --rebase --autostash).
+    폴링에서는 BRIDGE_GIT_INTERVAL_S 쿨다운을 지키고, 수동 동기화(POST /api/bridge/sync)는 force_git_pull=True.
+    """
+    result = {"enabled": BRIDGE.enabled, "new": [], "replies": [], "skipped": 0, "git": None}
     if not BRIDGE.enabled:
         return result
+
+    try:
+        result["git"] = BRIDGE.pull_if_due(force=force_git_pull)
+    except Exception as exc:  # pull 실패·오류는 로컬 스캔을 막지 않는다
+        result["git"] = {"status": "error", "pulled": False, "error": f"{type(exc).__name__}: {exc}"}
 
     letters = BRIDGE.list_incoming()
     for letter in letters:
@@ -482,20 +491,23 @@ def _bridge_poll_loop(interval: float) -> None:
         time.sleep(interval)
         try:
             if BRIDGE.enabled:
-                sync_bridge()
+                sync_bridge()  # 내부에서 쿨다운(BRIDGE_GIT_INTERVAL_S)마다 git pull
         except Exception:
             pass
+
+
+def _initial_bridge_sync() -> None:
+    """서버 시작 직후 첫 동기화. git pull이 서버 시작을 막지 않도록 백그라운드 스레드에서 돈다."""
+    try:
+        sync_bridge()
+    except Exception:
+        pass
 
 
 def start_background() -> None:
     global _POLL_STARTED
     if os.environ.get("VILLAGE_NO_BRIDGE_POLL") == "1":
         return
-    if BRIDGE.enabled:
-        try:
-            sync_bridge()
-        except Exception:
-            pass
     if not _POLL_STARTED:
         _POLL_STARTED = True
         try:
@@ -503,6 +515,8 @@ def start_background() -> None:
         except ValueError:
             interval = 60.0
         interval = max(5.0, interval)
+        if BRIDGE.enabled:
+            threading.Thread(target=_initial_bridge_sync, daemon=True, name="bridge-initial").start()
         threading.Thread(target=_bridge_poll_loop, args=(interval,), daemon=True, name="bridge-poll").start()
 
 
@@ -935,7 +949,7 @@ def api_bridge_status():
 
 @app.post("/api/bridge/sync")
 def api_bridge_sync():
-    res = sync_bridge()
+    res = sync_bridge(force_git_pull=True)  # 수동 동기화는 쿨다운을 무시하고 바로 pull
     return {"result": res, "bridge": BRIDGE.status(), "last_sync": db.get_setting("bridge_last_sync")}
 
 
@@ -973,6 +987,12 @@ def main() -> None:
     print("=" * 60)
     print(f"  🏡 피클 AI 마을  ·  {url}")
     print(f"  · 우편함(BRIDGE_DIR): {'연결됨' if BRIDGE.enabled else '미설정 (선택)'}")
+    if BRIDGE.enabled:
+        gi = BRIDGE.git_info()
+        if gi["active"]:
+            print(f"  · 우편함 자동 git 동기화: 켜짐 ({gi['reason']} · pull 쿨다운 {gi['interval_s']:g}초)")
+        else:
+            print(f"  · 우편함 자동 git 동기화: 꺼짐 ({gi['reason']})")
     if host == "0.0.0.0":
         print("  · 같은 와이파이의 폰에서는 PC의 내부 IP 주소로 접속하세요")
     print("  · 종료: Ctrl+C")
