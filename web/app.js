@@ -1614,8 +1614,21 @@
     if (img) {
       var iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
       if (iw && ih) {
+        // 모든 모션의 시각적 면적을 해당 스킨의 sleep(자는 모습) 기준으로 통일
+        var motionScale = 1;
+        if (frame !== 'sleep') {
+          var sleepImg = artImage(skin, 'sleep');
+          if (sleepImg) {
+            var sw = sleepImg.naturalWidth || sleepImg.width, sh = sleepImg.naturalHeight || sleepImg.height;
+            if (sw && sh) {
+              motionScale = Math.sqrt((sw * sh) / (iw * ih));
+              if (motionScale < 0.85) motionScale = 0.85;
+              else if (motionScale > 1.45) motionScale = 1.45;
+            }
+          }
+        }
         c.imageSmoothingEnabled = true;
-        var w = iw * unit, h = ih * unit;
+        var w = iw * unit * motionScale, h = ih * unit * motionScale;
         c.drawImage(img, sp.x - w / 2, sp.y - h - jump - bob - lift, w, h);
         c.imageSmoothingEnabled = false;
         drawn = true;
