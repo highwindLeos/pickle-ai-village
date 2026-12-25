@@ -250,7 +250,8 @@ input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; accent-color:
   aspect-ratio: auto; background: #8ecf6e; isolation: isolate;
 }
 #village { display: block; width: 100%; height: 100%; cursor: pointer; touch-action: none; }
-#village.panning { cursor: grabbing; }
+#village.panning, #village.dragging-resident { cursor: grabbing; }
+.stage.dragging-resident #village { cursor: grabbing; }
 #residents-layer { position: absolute; inset: 0; pointer-events: none; }
 
 .place-tag {
@@ -264,7 +265,8 @@ input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; accent-color:
 
 .res-tag {
   position: absolute; transform: translate(-50%, -100%);
-  pointer-events: auto; cursor: pointer;
+  pointer-events: auto; cursor: grab;
+  touch-action: none; -webkit-user-select: none; user-select: none;
   display: inline-flex; align-items: center; gap: 5px;
   padding: 3px 9px 3px 7px; border-radius: 999px;
   background: rgba(255, 248, 228, .93); color: #33230f;
@@ -281,6 +283,7 @@ input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; accent-color:
 .res-tag.idle .dot { background: #9aa3b2; }
 .res-tag.chief { border-color: #b98a1e; box-shadow: 0 0 0 2px rgba(246, 195, 68, .5), 0 2px 0 rgba(74, 48, 24, .32), 0 4px 10px rgba(0, 0, 0, .2); }
 .res-tag.selected { border-color: #1f9d72; box-shadow: 0 0 0 2px rgba(31, 157, 114, .55), 0 4px 12px rgba(0, 0, 0, .24); }
+.res-tag.dragging { cursor: grabbing; transform: translate(-50%, -112%); border-color: #b98a1e; background: #fffdf4; box-shadow: 0 0 0 2px rgba(246, 195, 68, .65), 0 8px 16px rgba(0, 0, 0, .28); }
 .res-tag .ind { font-size: 10px; font-weight: 800; color: var(--muted); }
 .res-tag.working .ind { color: #1a7a3e; }
 .res-tag.needs_input .ind { color: #b42c25; }
@@ -294,7 +297,7 @@ input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; accent-color:
   padding: 3px 8px; border-radius: 8px; border: 1.5px solid #8a6238; align-self: center;
   box-shadow: 0 2px 0 rgba(74, 48, 24, .3);
 }
-.outside-tray .res-tag { position: static; transform: none; }
+.outside-tray .res-tag { position: static; transform: none; cursor: pointer; }
 .outside-tray .res-tag:hover { transform: none; }
 .outside-tray .tray-ava { width: 22px; height: 26px; object-fit: contain; margin: -3px 0 -3px -4px; border-radius: 6px; background: rgba(47, 168, 89, .12); flex: none; }
 canvas.tray-ava { image-rendering: pixelated; }

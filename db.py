@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sqlite3
@@ -20,6 +21,10 @@ DEFAULT_DB_PATH = BASE_DIR / "data" / "village.db"
 AGENT_STATUSES = ("idle", "working", "needs_input")
 TASK_STATUSES = ("queued", "working", "waiting_manual", "done", "failed", "cancelled")
 ACTIVE_TASK_STATUSES = ("queued", "working", "waiting_manual")
+
+# 마을 월드 크기(논리 px) — web/app.js 의 LW/LH 와 반드시 같아야 한다.
+WORLD_W = 480.0
+WORLD_H = 320.0
 
 # config 안에 비밀값을 직접 저장하지 못하게 막는다 (.env + env_var 만 허용)
 _SECRET_KEY_PATTERN = re.compile(r"(api[_-]?key|apikey|secret|passw|token|authorization|credential)", re.I)
@@ -68,6 +73,8 @@ CREATE TABLE IF NOT EXISTS agents (
     skin TEXT NOT NULL DEFAULT '',
     is_chief INTEGER NOT NULL DEFAULT 0,
     in_village INTEGER NOT NULL DEFAULT 1,
+    home_x REAL,
+    home_y REAL,
     boss_id TEXT,
     status TEXT NOT NULL DEFAULT 'idle',
     status_detail TEXT NOT NULL DEFAULT '',
@@ -148,6 +155,25 @@ def clean_skin(value) -> str:
     return skin
 
 
+def clean_home_coord(value, limit: float, label: str) -> float:
+    """주민이 서 있는 월드 좌표(0~limit)로 검증하고 범위를 벗어나면 클램프한다."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ConfigError(f"{label} 좌표는 숫자여야 해요.")
+    v = float(value)
+    if not math.isfinite(v):
+        raise ConfigError(f"{label} 좌표가 올바르지 않아요.")
+    return round(max(0.0, min(float(limit), v)), 1)
+
+
+def clean_home_pair(home_x, home_y):
+    """(home_x, home_y) 쌍 정리. 둘 다 None 이면 자동 배치(null), 한쪽만 있으면 오류."""
+    if home_x is None and home_y is None:
+        return None, None
+    if home_x is None or home_y is None:
+        raise ConfigError("주민 위치는 가로·세로 좌표를 함께 지정해 주세요.")
+    return clean_home_coord(home_x, WORLD_W, "가로"), clean_home_coord(home_y, WORLD_H, "세로")
+
+
 # ---------------------------------------------------------------- 기본 스킨 마이그레이션
 CHIEF_DEFAULT_SKIN = "s_03"            # 피클 촌장 기본 = 연두머리 초록 인형
 NAVER_BIRD_DEFAULT_SKIN = "naver_bird"  # 네이버 버드 전용 새 인형 캐릭터
@@ -226,6 +252,9 @@ def _agent_row(row) -> dict:
     d["is_chief"] = bool(d.get("is_chief"))
     d["in_village"] = bool(d.get("in_village"))
     d["mail_pending"] = bool(d.get("mail_pending"))
+    # 사용자가 지정한 위치(없으면 자동 슬롯 배치)
+    d["home_x"] = float(d["home_x"]) if d.get("home_x") is not None else None
+    d["home_y"] = float(d["home_y"]) if d.get("home_y") is not None else None
     return d
 
 
@@ -313,6 +342,7 @@ def create_agent(data: dict, *, internal: bool = False) -> dict:
             raise ConfigError("상관으로 지정한 주민을 찾을 수 없어요.")
     if data.get("is_chief") and boss_id:
         boss_id = None  # 촌장은 최상위
+    home_x, home_y = clean_home_pair(data.get("home_x"), data.get("home_y"))
 
     now = now_iso()
     with get_conn() as conn:
@@ -327,9 +357,9 @@ def create_agent(data: dict, *, internal: bool = False) -> dict:
             sort_order = int(data["sort_order"])
         conn.execute(
             """INSERT INTO agents
-               (id, name, role, adapter_type, config, color, skin, is_chief, in_village, boss_id,
+               (id, name, role, adapter_type, config, color, skin, is_chief, in_village, home_x, home_y, boss_id,
                 status, status_detail, mail_pending, sort_order, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', '', 0, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', '', 0, ?, ?, ?)""",
             (
                 agent_id,
                 name,
@@ -340,6 +370,8 @@ def create_agent(data: dict, *, internal: bool = False) -> dict:
                 skin,
                 1 if data.get("is_chief") else 0,
                 1 if data.get("in_village", True) else 0,
+                home_x,
+                home_y,
                 boss_id,
                 sort_order,
                 now,
@@ -356,12 +388,20 @@ def update_agent(agent_id: str, fields: dict) -> dict:
     fields = dict(fields)
     has_boss_field = "boss_id" in fields
     boss_value = fields.pop("boss_id", None)
+    # home_x/home_y 는 null 이 "자동 배치로 초기화" 라는 뜻이 있어 보낸 경우에만 갱신한다.
+    has_home_field = "home_x" in fields or "home_y" in fields
+    home_x_raw = fields.pop("home_x", None)
+    home_y_raw = fields.pop("home_y", None)
     allowed = ("name", "role", "adapter_type", "config", "color", "skin", "is_chief",
                "in_village", "sort_order", "status", "status_detail", "mail_pending")
     updates: dict = {}
     for key in allowed:
         if key in fields and fields[key] is not None:
             updates[key] = fields[key]
+    if has_home_field:
+        hx, hy = clean_home_pair(home_x_raw, home_y_raw)
+        updates["home_x"] = hx
+        updates["home_y"] = hy
     if "name" in updates:
         updates["name"] = str(updates["name"]).strip()
         if not updates["name"]:
@@ -624,10 +664,14 @@ def init_db(seed_if_empty: bool = True) -> bool:
     """테이블 생성. 주민이 하나도 없으면 config/agents.example.json으로 기본 주민을 채운다."""
     with get_conn() as conn:
         conn.executescript(SCHEMA)
-        # 예전 DB에는 skin 컬럼이 없으므로 자동으로 추가(마이그레이션)
+        # 예전 DB에는 skin·home_x·home_y 컬럼이 없으므로 자동으로 추가(마이그레이션, idempotent)
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(agents)").fetchall()}
         if "skin" not in cols:
             conn.execute("ALTER TABLE agents ADD COLUMN skin TEXT NOT NULL DEFAULT ''")
+        if "home_x" not in cols:
+            conn.execute("ALTER TABLE agents ADD COLUMN home_x REAL")
+        if "home_y" not in cols:
+            conn.execute("ALTER TABLE agents ADD COLUMN home_y REAL")
     seeded = False
     if seed_if_empty and not list_agents():
         seed_file = Path(os.environ.get("VILLAGE_SEED_FILE") or (BASE_DIR / "config" / "agents.example.json"))

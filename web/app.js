@@ -630,6 +630,37 @@
   var sprites = new Map();
   var tagEls = new Map();
   var chiefPos = { x: 240, y: 150 };
+  // 주민 드래그 배치(마우스·터치 공통 포인터) 상태
+  var homeOverrides = {};
+  var drag = { pending: false, active: false, id: null, origin: '', pointerId: null,
+    startCX: 0, startCY: 0, grabDX: 0, grabDY: 0, tx: 0, ty: 0, sp: null, tagEl: null,
+    origBaseX: 0, origBaseY: 0, origHomeX: null, origHomeY: null };
+  var DRAG_THRESHOLD = 6;
+  var suppressTagClick = false;
+
+  function clampWorldX(x) { return Math.max(0, Math.min(LW, x)); }
+  function clampWorldY(y) { return Math.max(0, Math.min(LH, y)); }
+  function hasHomeCoords(a) {
+    return !!(a && typeof a.home_x === 'number' && typeof a.home_y === 'number' && isFinite(a.home_x) && isFinite(a.home_y));
+  }
+  // 자동 배치 기본 좌표(촌장은 광장 중앙, 나머지는 sort_order 순 슬롯)
+  function autoBaseFor(a, slotIndex) {
+    if (a.is_chief) return { x: chiefPos.x, y: chiefPos.y, radius: 4 };
+    if (typeof slotIndex !== 'number') {
+      var inVillage = state.agents.filter(function (x) { return x.in_village; }).slice().sort(function (p, q) {
+        if (!!q.is_chief !== !!p.is_chief) return q.is_chief ? 1 : -1;
+        return (p.sort_order || 0) - (q.sort_order || 0);
+      });
+      slotIndex = 0;
+      for (var i = 0; i < inVillage.length; i++) {
+        if (inVillage[i].is_chief) continue;
+        if (inVillage[i].id === a.id) break;
+        slotIndex++;
+      }
+    }
+    var slot = slots[slotIndex % slots.length];
+    return { x: slot[0], y: slot[1], radius: 9 };
+  }
   // 캐릭터 아트(높이 208px) → 논리 px 배율: 기존 0.1 대비 약 1.7배, 촌장은 약 1.95배
   var CHAR_UNIT = 0.17;
   var MAYOR_UNIT = 0.195;
@@ -1347,12 +1378,16 @@
       }
       sp.agent = a;
       sp.skin = resolveSkin(a);
-      if (a.is_chief) {
-        if (!sp.init) { sp.baseX = chiefPos.x; sp.baseY = chiefPos.y; }
-        sp.radius = 4;
-      } else {
-        var slot = slots[slotPtr % slots.length]; slotPtr++;
-        sp.baseX = slot[0]; sp.baseY = slot[1]; sp.radius = 9;
+      // 자동 슬롯은 home 좌표 유무와 무관하게 항상 같은 순번(slotPtr)을 유지한다(초기화 시 제자리로 돌아오게)
+      var auto = autoBaseFor(a, slotPtr);
+      if (!a.is_chief) slotPtr++;
+      sp.radius = auto.radius;
+      var draggedNow = drag.active && drag.id === a.id;
+      if (!draggedNow) {
+        // 드래그·저장 중에는 서버 응답(SSE)이 위치를 되돌리지 않도록 보호한다(homeOverrides 적용분 사용)
+        var useHome = hasHomeCoords(a);
+        sp.baseX = useHome ? clampWorldX(a.home_x) : auto.x;
+        sp.baseY = useHome ? clampWorldY(a.home_y) : auto.y;
       }
       if (!sp.init) { sp.x = sp.baseX; sp.y = sp.baseY; sp.init = true; }
     });
@@ -1525,18 +1560,44 @@
     c.restore();
   }
 
+  // 드래그 중 바닥의 황금 점선 목표 링
+  function drawDropTargetRing(c, x, y, t) {
+    var rx = 21, ry = 8.5, segs = 20;
+    var rot = Math.floor((t * 1.4) * segs) % segs;
+    for (var i = 0; i < segs; i++) {
+      if (((i + rot) % 5) >= 3) continue; // 점선 간격
+      var a = (i / segs) * Math.PI * 2;
+      var gx = Math.round(x + Math.cos(a) * rx), gy = Math.round(y + Math.sin(a) * ry);
+      c.fillStyle = 'rgba(60,40,8,0.32)';
+      c.fillRect(gx - 1, gy, 4, 3);
+      c.fillStyle = 'rgba(246,195,68,0.96)';
+      c.fillRect(gx, gy, 2, 2);
+    }
+  }
+
   function drawResident(c, sp, t, now, night) {
     var agent = sp.agent;
     if (!agent) return;
     var st = agent.status;
     var x = Math.round(sp.x), y = Math.round(sp.y);
     var phase = sp.phase;
+    var dragging = drag.active && drag.id === agent.id;
+    var lift = dragging ? 7 : 0;
     var bob = 0, jump = 0;
     if (sp.cheerUntil && now < sp.cheerUntil) jump = Math.abs(Math.sin(t * 9 + phase)) * 4;
     else if (st === 'working') bob = Math.abs(Math.sin(t * 6 + phase)) * 0.8;
     else if (st === 'needs_input') jump = Math.abs(Math.sin(t * 5 + phase)) * 4;
 
-    if (shadowCanvas) c.drawImage(shadowCanvas, x - 17, y - 6);
+    if (dragging) {
+      drawDropTargetRing(c, x, y, t);
+      if (shadowCanvas) {
+        c.globalAlpha = 0.55;
+        c.drawImage(shadowCanvas, x - 17, y - 4);
+        c.globalAlpha = 1;
+      }
+    } else if (shadowCanvas) {
+      c.drawImage(shadowCanvas, x - 17, y - 6);
+    }
 
     if (state.selectedId === agent.id) drawRing(c, ringGold, x, y, 0.95);
     if (st === 'working') drawRing(c, ringGreen, x, y, 0.42 + 0.26 * Math.sin(t * 5 + phase));
@@ -1553,7 +1614,7 @@
       if (iw && ih) {
         c.imageSmoothingEnabled = true;
         var w = iw * unit, h = ih * unit;
-        c.drawImage(img, sp.x - w / 2, sp.y - h - jump - bob, w, h);
+        c.drawImage(img, sp.x - w / 2, sp.y - h - jump - bob - lift, w, h);
         c.imageSmoothingEnabled = false;
         drawn = true;
         sp.curH = h; sp.curW = w;
@@ -1564,7 +1625,7 @@
       var pxsScale = isChief ? PX_SCALE_CHIEF : PX_SCALE;
       var pw = SPR_W * pxsScale, ph = SPR_H * pxsScale;
       c.imageSmoothingEnabled = false;
-      c.drawImage(pxs, x - pw / 2, y - ph - Math.round(jump + bob), pw, ph);
+      c.drawImage(pxs, x - pw / 2, y - ph - Math.round(jump + bob) - lift, pw, ph);
       sp.curH = ph; sp.curW = pw;
     }
 
@@ -1574,7 +1635,7 @@
     var cw = Math.max(8, Math.round(sp.curH * (isChief ? 0.36 : 0.22)));
     var chh = Math.round(cw / 1.266);
     var crownH = hasCrown ? chh : 0;
-    var headTop = (sp.y - sp.curH) - jump - bob;
+    var headTop = (sp.y - sp.curH) - jump - bob - lift;
     if (hasCrown) {
       var cy2 = Math.round(headTop - chh + 3);
       if (crownImg) {
@@ -1886,7 +1947,13 @@
     sprites.forEach(function (sp) {
       if (!sp.agent) return;
       var st = sp.agent.status;
-      if (st === 'working') {
+      if (drag.active && drag.id === sp.agent.id) {
+        // 드래그 중: 포인터 목표 좌표를 부드럽게 따라간다
+        var kd = Math.min(1, dt * 18);
+        sp.x += (drag.tx - sp.x) * kd;
+        sp.y += (drag.ty - sp.y) * kd;
+        sp.vx = 0; sp.vy = 0;
+      } else if (st === 'working') {
         sp.pauseTimer -= dt;
         if (sp.pauseTimer <= 0) {
           sp.paused = !sp.paused;
@@ -1945,10 +2012,11 @@
         el.className = 'res-tag';
         el.dataset.id = a.id;
         el.addEventListener('click', openDrawerFromEl);
+        el.addEventListener('pointerdown', onTagPointerDown);
         layer.appendChild(el);
         tagEls.set(a.id, el);
       }
-      el.className = 'res-tag ' + a.status + (a.is_chief ? ' chief' : '') + (state.selectedId === a.id ? ' selected' : '');
+      el.className = 'res-tag ' + a.status + (a.is_chief ? ' chief' : '') + (state.selectedId === a.id ? ' selected' : '') + (drag.active && drag.id === a.id ? ' dragging' : '');
       el.setAttribute('aria-label', a.name + ' · ' + (STATUS_LABEL[a.status] || a.status));
       el.innerHTML = '<span class="dot"></span><span class="nm">' + (a.is_chief ? ico('crown') + ' ' : '') + esc(a.name) + '</span><span class="ind">' + (STATUS_LABEL[a.status] || '') + '</span>';
     });
@@ -1969,6 +2037,7 @@
     hydratePortraits(tray);
   }
   function openDrawerFromEl(ev) {
+    if (suppressTagClick) { suppressTagClick = false; return; }
     var el = ev && ev.currentTarget ? ev.currentTarget : ev;
     if (el && el.dataset && el.dataset.id) openDrawer(el.dataset.id);
   }
@@ -2179,7 +2248,7 @@
     if (!agent) { closeDrawer(); return; }
     var skin = resolveSkin(agent);
     var hash = JSON.stringify([agent.id, agent.name, agent.role, agent.color, agent.skin, skin, agent.status, agent.adapter_type, agent.config,
-      agent.boss_id, agent.in_village, agent.is_chief, agent.mail_pending, agent.status_detail]);
+      agent.boss_id, agent.in_village, agent.is_chief, agent.mail_pending, agent.status_detail, agent.home_x, agent.home_y]);
     if (hash !== state.drawerHash) {
       state.drawerHash = hash;
       renderDrawerHead(agent);
@@ -2211,6 +2280,7 @@
         '<button type="button" class="btn small" data-act="test">' + ico('diag') + ' 연결 진단</button>' +
         '<button type="button" class="btn small" data-act="edit">' + ico('edit') + ' 편집</button>' +
         '<button type="button" class="btn small" data-act="skin" title="캐릭터 스킨 바꾸기">' + ico('crown') + ' 스킨</button>' +
+        (hasHomeCoords(agent) ? '<button type="button" class="btn small" data-act="reset-home" title="드래그로 정한 위치를 지우고 자동 배치로 되돌려요">' + ico('refresh') + ' 위치 초기화</button>' : '') +
         (agent.is_chief ? '' : '<button type="button" class="btn small danger" data-act="delete">' + ico('trash') + ' 삭제</button>') +
         '<button type="button" class="btn small ghost" data-act="close" style="margin-left:auto">닫기 ' + ico('x') + '</button>' +
       '</div>';
@@ -2425,6 +2495,12 @@
     state.tasks.forEach(function (t) { prevTaskStatus[t.id] = t.status; });
     var hadInit = state.seenInit;
     state.agents = data.agents || [];
+    // 드래그·저장 중(응답 대기)인 주민은 서버의 옛 위치로 튀지 않게 로컬 값을 유지한다
+    Object.keys(homeOverrides).forEach(function (id) {
+      var ov = homeOverrides[id];
+      var ag = findAgent(id);
+      if (ag) { ag.home_x = ov.x; ag.home_y = ov.y; }
+    });
     state.tasks = data.tasks || [];
     state.messages = data.messages || [];
     state.mailbox_events = data.mailbox_events || [];
@@ -2867,18 +2943,7 @@
     // 캔버스 클릭 → 주민 선택 (커진 캐릭터 히트박스에 맞춰 타원형 판정)
     canvas.addEventListener('click', function (ev) {
       if (suppressClick) { suppressClick = false; return; }
-      var rect = canvas.getBoundingClientRect();
-      var lx = screenToWorldX((ev.clientX - rect.left));
-      var ly = screenToWorldY((ev.clientY - rect.top));
-      var best = null, bestD = 1e9;
-      sprites.forEach(function (sp) {
-        if (!sp.agent || !sp.agent.in_village) return;
-        var hw = Math.max(11, (sp.curW || 16) * 0.62), hh = Math.max(20, (sp.curH || 34) * 0.56);
-        var cy = sp.y - hh * 0.9;
-        var nx = (lx - sp.x) / hw, ny = (ly - cy) / hh;
-        var d = nx * nx + ny * ny;
-        if (d <= 1 && d < bestD) { best = sp; bestD = d; }
-      });
+      var best = hitResidentAt(ev.clientX, ev.clientY);
       if (best) openDrawer(best.agent.id);
     });
 
@@ -2893,6 +2958,11 @@
       canvas.addEventListener('touchmove', onTouchMove, { passive: false });
       canvas.addEventListener('touchend', onTouchEnd, { passive: true });
     }
+    // 주민 드래그 이동(포인터가 캔버스·이름표 어디에 있든 이어지도록 window에서 추적)
+    window.addEventListener('pointermove', onResidentPointerMove);
+    window.addEventListener('pointerup', onResidentPointerUp);
+    window.addEventListener('pointercancel', onResidentPointerCancel);
+    window.addEventListener('blur', onResidentPointerCancel);
 
     // 드로어 닫기
     $('#drawer-backdrop').addEventListener('click', closeDrawer);
@@ -2917,6 +2987,7 @@
         return;
       }
       if (act === 'delete') { deleteAgent(agent); return; }
+      if (act === 'reset-home') { resetAgentHome(agent); return; }
       if (act === 'test') { runTest(agent); return; }
       if (act === 'ack') { ackMail(agent); return; }
       if (act === 'jump') { openDrawer(btn.dataset.id); return; }
@@ -3073,8 +3144,225 @@
       setTimeout(function () { suppressClick = false; }, 350);
     }
   }
+  // ------------------------------------------------------------ 주민 드래그 배치 (마우스·터치 공통 포인터)
+  function canvasOrigin() {
+    var rect = null;
+    try { rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : null; } catch (e) { rect = null; }
+    return { left: rect ? rect.left : 0, top: rect ? rect.top : 0 };
+  }
+
+  function hitResidentAt(clientX, clientY) {
+    var o = canvasOrigin();
+    var lx = screenToWorldX(clientX - o.left);
+    var ly = screenToWorldY(clientY - o.top);
+    var best = null, bestD = 1e9;
+    sprites.forEach(function (sp) {
+      if (!sp.agent || !sp.agent.in_village) return;
+      var hw = Math.max(11, (sp.curW || 16) * 0.62), hh = Math.max(20, (sp.curH || 34) * 0.56);
+      var cy = sp.y - hh * 0.9;
+      var nx = (lx - sp.x) / hw, ny = (ly - cy) / hh;
+      var d = nx * nx + ny * ny;
+      if (d <= 1 && d < bestD) { best = sp; bestD = d; }
+    });
+    return best;
+  }
+
+  function setDragClasses(on) {
+    if (canvas.classList) canvas.classList.toggle('dragging-resident', !!on);
+    var stage = $('#stage');
+    if (stage && stage.classList) stage.classList.toggle('dragging-resident', !!on);
+    if (drag.id) {
+      var tel = tagEls.get(drag.id);
+      if (tel && tel.classList) tel.classList.toggle('dragging', !!on);
+    }
+  }
+
+  function beginResidentDragPending(sp, ev, origin) {
+    if (!sp || !sp.agent || !sp.agent.in_village) return false;
+    if (ev.pointerType === 'mouse' && ev.button !== undefined && ev.button !== 0) return false;
+    if (drag.pending || drag.active) return false;
+    drag.pending = true; drag.active = false;
+    drag.id = sp.agent.id; drag.origin = origin; drag.sp = sp;
+    drag.pointerId = (ev.pointerId !== undefined) ? ev.pointerId : null;
+    drag.startCX = ev.clientX; drag.startCY = ev.clientY;
+    var o = canvasOrigin();
+    var wx = screenToWorldX(ev.clientX - o.left), wy = screenToWorldY(ev.clientY - o.top);
+    drag.grabDX = sp.x - wx; drag.grabDY = sp.y - wy;
+    drag.tx = sp.x; drag.ty = sp.y;
+    return true;
+  }
+
+  function enterDragMode() {
+    if (!drag.pending || drag.active) return;
+    var sp = drag.sp;
+    if (!sp || !sp.agent) { cancelResidentDrag(); return; }
+    drag.active = true;
+    drag.origBaseX = sp.baseX; drag.origBaseY = sp.baseY;
+    drag.origHomeX = (typeof sp.agent.home_x === 'number') ? sp.agent.home_x : null;
+    drag.origHomeY = (typeof sp.agent.home_y === 'number') ? sp.agent.home_y : null;
+    drag.tx = sp.x; drag.ty = sp.y;
+    sp.vx = 0; sp.vy = 0;
+    if (pan.active) panEnd();
+    setDragClasses(true);
+    try {
+      var capEl = drag.origin === 'tag' ? drag.tagEl : canvas;
+      if (capEl && capEl.setPointerCapture && drag.pointerId !== null) capEl.setPointerCapture(drag.pointerId);
+    } catch (e) { /* 무시 */ }
+  }
+
+  function onResidentPointerMove(ev) {
+    if (!drag.pending && !drag.active) return;
+    if (drag.pointerId !== null && ev.pointerId !== undefined && ev.pointerId !== drag.pointerId) return;
+    if (!drag.active) {
+      var ddx = ev.clientX - drag.startCX, ddy = ev.clientY - drag.startCY;
+      if (Math.sqrt(ddx * ddx + ddy * ddy) < DRAG_THRESHOLD) return;
+      enterDragMode();
+    }
+    var sp = drag.sp;
+    if (!sp) return;
+    if (ev.cancelable && ev.preventDefault) ev.preventDefault();
+    var o = canvasOrigin();
+    var wx = screenToWorldX(ev.clientX - o.left), wy = screenToWorldY(ev.clientY - o.top);
+    drag.tx = clampWorldX(wx + drag.grabDX);
+    drag.ty = clampWorldY(wy + drag.grabDY);
+    sp.baseX = drag.tx; sp.baseY = drag.ty;
+  }
+
+  function finishResidentDrag() {
+    if (!drag.pending && !drag.active) return;
+    var wasActive = drag.active;
+    var sp = drag.sp, origin = drag.origin, id = drag.id;
+    var prev = { home_x: drag.origHomeX, home_y: drag.origHomeY, baseX: drag.origBaseX, baseY: drag.origBaseY };
+    drag.pending = false; drag.active = false;
+    setDragClasses(false);
+    drag.id = null; drag.origin = ''; drag.sp = null; drag.tagEl = null; drag.pointerId = null;
+    if (!wasActive || !sp || !sp.agent) return;
+    var x = Math.round(clampWorldX(drag.tx) * 10) / 10;
+    var y = Math.round(clampWorldY(drag.ty) * 10) / 10;
+    sp.x = x; sp.y = y; sp.baseX = x; sp.baseY = y; sp.vx = 0; sp.vy = 0;
+    if (origin === 'tag') {
+      suppressTagClick = true;
+      setTimeout(function () { suppressTagClick = false; }, 350);
+    } else {
+      suppressClick = true;
+      setTimeout(function () { suppressClick = false; }, 350);
+    }
+    var agent = findAgent(id);
+    if (agent) saveAgentHome(agent, x, y, prev);
+  }
+
+  function cancelResidentDrag() {
+    if (!drag.pending && !drag.active) return;
+    var wasActive = drag.active, sp = drag.sp;
+    drag.pending = false; drag.active = false;
+    setDragClasses(false);
+    if (wasActive && sp) {
+      sp.baseX = drag.origBaseX; sp.baseY = drag.origBaseY;
+      sp.x = sp.baseX; sp.y = sp.baseY; sp.vx = 0; sp.vy = 0;
+    }
+    drag.id = null; drag.origin = ''; drag.sp = null; drag.tagEl = null; drag.pointerId = null;
+  }
+
+  function onResidentPointerUp(ev) {
+    if (!drag.pending && !drag.active) return;
+    if (ev && drag.pointerId !== null && ev.pointerId !== undefined && ev.pointerId !== drag.pointerId) return;
+    finishResidentDrag();
+  }
+  function onResidentPointerCancel(ev) {
+    if (!drag.pending && !drag.active) return;
+    if (ev && drag.pointerId !== null && ev.pointerId !== undefined && ev.pointerId !== drag.pointerId) return;
+    cancelResidentDrag();
+  }
+
+  function onTagPointerDown(ev) {
+    var el = ev && ev.currentTarget ? ev.currentTarget : null;
+    if (!el || !el.dataset || !el.dataset.id) return;
+    var sp = sprites.get(el.dataset.id);
+    if (!sp || !sp.agent || !sp.agent.in_village) return;
+    if (beginResidentDragPending(sp, ev, 'tag')) {
+      drag.tagEl = el;
+      if (el.setPointerCapture && ev.pointerId !== undefined) {
+        try { el.setPointerCapture(ev.pointerId); } catch (e) { /* 무시 */ }
+      }
+    }
+  }
+
+  function saveAgentHome(agent, x, y, prev) {
+    var id = agent.id;
+    var name = agent.name;
+    var ov = { x: x, y: y, prevX: prev.home_x, prevY: prev.home_y, origBaseX: prev.baseX, origBaseY: prev.baseY, pending: true };
+    homeOverrides[id] = ov;
+    var fresh = findAgent(id) || agent;
+    fresh.home_x = x; fresh.home_y = y;
+    state.drawerHash = null;
+    if (state.drawerOpen) renderDrawerLive();
+    api('/api/agents/' + encodeURIComponent(id), { method: 'PATCH', body: { home_x: x, home_y: y } })
+      .then(function () {
+        if (homeOverrides[id] !== ov) return; // 더 새로운 저장이 이어서 진행 중
+        delete homeOverrides[id];
+        var a = findAgent(id);
+        if (a) { a.home_x = x; a.home_y = y; }
+        state.drawerHash = null;
+        if (state.drawerOpen) renderDrawerLive();
+        toast(name + ' 위치를 저장했어요');
+      })
+      .catch(function (e) {
+        if (homeOverrides[id] !== ov) return;
+        delete homeOverrides[id];
+        var a = findAgent(id);
+        if (a) { a.home_x = ov.prevX; a.home_y = ov.prevY; }
+        var sp = sprites.get(id);
+        if (sp) { sp.baseX = ov.origBaseX; sp.baseY = ov.origBaseY; sp.x = ov.origBaseX; sp.y = ov.origBaseY; sp.vx = 0; sp.vy = 0; }
+        ensureSprites();
+        state.drawerHash = null;
+        if (state.drawerOpen) renderDrawerLive();
+        toast(e.message || '위치를 저장하지 못했어요', true);
+      });
+  }
+
+  function resetAgentHome(agent) {
+    var id = agent.id;
+    var name = agent.name;
+    var sp = sprites.get(id);
+    var ov = { x: null, y: null, prevX: agent.home_x, prevY: agent.home_y,
+      origBaseX: sp ? sp.baseX : null, origBaseY: sp ? sp.baseY : null, pending: true };
+    homeOverrides[id] = ov;
+    agent.home_x = null; agent.home_y = null;
+    if (sp) { sp.vx = 0; sp.vy = 0; }
+    ensureSprites();
+    state.drawerHash = null;
+    if (state.drawerOpen) renderDrawerLive();
+    api('/api/agents/' + encodeURIComponent(id), { method: 'PATCH', body: { home_x: null, home_y: null } })
+      .then(function () {
+        if (homeOverrides[id] !== ov) return;
+        delete homeOverrides[id];
+        state.drawerHash = null;
+        if (state.drawerOpen) renderDrawerLive();
+        toast(name + ' 위치를 자동 배치로 되돌렸어요');
+      })
+      .catch(function (e) {
+        if (homeOverrides[id] !== ov) return;
+        delete homeOverrides[id];
+        var a = findAgent(id);
+        if (a) { a.home_x = ov.prevX; a.home_y = ov.prevY; }
+        ensureSprites();
+        state.drawerHash = null;
+        if (state.drawerOpen) renderDrawerLive();
+        toast(e.message || '위치를 초기화하지 못했어요', true);
+      });
+  }
+
   function onPointerDown(ev) {
     if (ev.pointerType === 'mouse' && ev.button !== undefined && ev.button !== 0) return;
+    if (drag.pending || drag.active) return; // 다른 손가락·두 번째 포인터는 무시
+    // 주민 위에서 누르면 카메라 패닝 대신 주민 드래그 후보로 분기
+    var hit = hitResidentAt(ev.clientX, ev.clientY);
+    if (hit && beginResidentDragPending(hit, ev, 'canvas')) {
+      if (canvas.setPointerCapture && ev.pointerId !== undefined) {
+        try { canvas.setPointerCapture(ev.pointerId); } catch (e) { /* 무시 */ }
+      }
+      return;
+    }
     panStart(ev.clientX, ev.clientY, ev.pointerId);
     if (pan.active && canvas.setPointerCapture && ev.pointerId !== undefined) {
       try { canvas.setPointerCapture(ev.pointerId); } catch (e) { /* 무시 */ }
@@ -3092,14 +3380,28 @@
   }
   function onTouchStart(ev) {
     if (!ev.touches || ev.touches.length !== 1) return;
-    panStart(ev.touches[0].clientX, ev.touches[0].clientY, 't');
+    var t = ev.touches[0];
+    var fe = { clientX: t.clientX, clientY: t.clientY, pointerId: undefined, pointerType: 'touch', button: 0 };
+    var hit = hitResidentAt(t.clientX, t.clientY);
+    if (hit && beginResidentDragPending(hit, fe, 'canvas')) return;
+    panStart(t.clientX, t.clientY, 't');
   }
   function onTouchMove(ev) {
-    if (!pan.active || !ev.touches || ev.touches.length !== 1) return;
+    if (!ev.touches || ev.touches.length !== 1) return;
+    var t = ev.touches[0];
+    if (drag.pending || drag.active) {
+      if (ev.preventDefault) ev.preventDefault();
+      onResidentPointerMove({ clientX: t.clientX, clientY: t.clientY, pointerId: undefined, cancelable: true, preventDefault: ev.preventDefault ? function () { ev.preventDefault(); } : undefined });
+      return;
+    }
+    if (!pan.active) return;
     if (ev.preventDefault) ev.preventDefault();
-    panMove(ev.touches[0].clientX, ev.touches[0].clientY);
+    panMove(t.clientX, t.clientY);
   }
-  function onTouchEnd() { panEnd(); }
+  function onTouchEnd() {
+    if (drag.pending || drag.active) { finishResidentDrag(); return; }
+    panEnd();
+  }
 
   function applyPanelsDefault() {
     state.panelsHidden = !view.mobile;
@@ -3155,7 +3457,22 @@
           clampCamera(); updatePlaceTags();
           return window.__villageDebug.view();
         },
-        resize: function () { resizeCanvas(); return window.__villageDebug.view(); }
+        resize: function () { resizeCanvas(); return window.__villageDebug.view(); },
+        hitPoint: function (id) {
+          var sp = sprites.get(id);
+          if (!sp || !sp.agent) return null;
+          var hh = Math.max(20, (sp.curH || 34) * 0.56);
+          var wx = sp.x, wy = sp.y - hh * 0.9;
+          var o = canvasOrigin();
+          return { clientX: o.left + worldToScreenX(wx), clientY: o.top + worldToScreenY(wy), wx: wx, wy: wy };
+        },
+        spritePos: function (id) {
+          var sp = sprites.get(id);
+          if (!sp) return null;
+          return { x: sp.x, y: sp.y, baseX: sp.baseX, baseY: sp.baseY, curH: sp.curH, curW: sp.curW };
+        },
+        dragState: function () { return { pending: drag.pending, active: drag.active, id: drag.id, tx: drag.tx, ty: drag.ty }; },
+        homeOf: function (id) { var a = findAgent(id); return a ? { home_x: a.home_x, home_y: a.home_y } : null; }
       };
     }
   } catch (e) { /* 무시 */ }

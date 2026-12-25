@@ -236,6 +236,135 @@ class TestAgentCrud(VillageTestCase):
         self.assertEqual(r.status_code, 400)
 
 
+class TestAgentHomePosition(VillageTestCase):
+    """드래그로 지정한 주민 위치(home_x/home_y) 저장·보존·초기화."""
+
+    def test_state_and_agents_include_home_fields(self):
+        st = self.client.get("/api/state").json()
+        for a in st["agents"]:
+            self.assertIn("home_x", a)
+            self.assertIn("home_y", a)
+            self.assertIsNone(a["home_x"])
+            self.assertIsNone(a["home_y"])
+        ag = self.client.get("/api/agents").json()["agents"]
+        self.assertTrue(all("home_x" in a and "home_y" in a for a in ag))
+
+    def test_create_with_home_clamps_and_persists(self):
+        agent = self.create_agent(name="위치 주민", home_x=100.5, home_y=200.2)
+        self.assertEqual(agent["home_x"], 100.5)
+        self.assertEqual(agent["home_y"], 200.2)
+        st = self.client.get("/api/state").json()
+        found = [a for a in st["agents"] if a["id"] == agent["id"]][0]
+        self.assertEqual(found["home_x"], 100.5)
+        self.assertEqual(found["home_y"], 200.2)
+        # 범위를 벗어나면 월드 안으로 클램프
+        r = self.client.patch(f"/api/agents/{agent['id']}", json={"home_x": 9999, "home_y": -50})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["home_x"], db.WORLD_W)
+        self.assertEqual(r.json()["home_y"], 0.0)
+        a2 = self.create_agent(name="범위 주민", home_x=-10, home_y=1000)
+        self.assertEqual(a2["home_x"], 0.0)
+        self.assertEqual(a2["home_y"], db.WORLD_H)
+
+    def test_patch_preserves_home_when_other_fields_change(self):
+        agent = self.create_agent(name="보존 주민")
+        r = self.client.patch(f"/api/agents/{agent['id']}", json={"home_x": 120, "home_y": 140})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["home_x"], 120.0)
+        # 다른 필드만 수정해도 사용자 지정 위치가 지워지지 않는다
+        r = self.client.patch(f"/api/agents/{agent['id']}", json={"role": "새 역할"})
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual(body["role"], "새 역할")
+        self.assertEqual(body["home_x"], 120.0)
+        self.assertEqual(body["home_y"], 140.0)
+        # 상태 변경 등 내부 갱신 뒤에도 유지
+        self.assertEqual(db.get_agent(agent["id"])["home_x"], 120.0)
+        self.assertEqual(db.get_agent(agent["id"])["home_y"], 140.0)
+
+    def test_patch_null_resets_to_auto(self):
+        agent = self.create_agent(name="초기화 주민", home_x=80, home_y=90)
+        r = self.client.patch(f"/api/agents/{agent['id']}", json={"home_x": None, "home_y": None})
+        self.assertEqual(r.status_code, 200)
+        self.assertIsNone(r.json()["home_x"])
+        self.assertIsNone(r.json()["home_y"])
+        self.assertIsNone(db.get_agent(agent["id"])["home_x"])
+        # 초기화 뒤 다른 필드를 수정해도 null 유지
+        r = self.client.patch(f"/api/agents/{agent['id']}", json={"name": "이름 바뀜"})
+        self.assertEqual(r.status_code, 200)
+        self.assertIsNone(r.json()["home_x"])
+        self.assertIsNone(r.json()["home_y"])
+
+    def test_patch_invalid_home_rejected(self):
+        agent = self.create_agent(name="오류 주민")
+        # 한쪽 좌표만 보내면 400
+        r = self.client.patch(f"/api/agents/{agent['id']}", json={"home_x": 50})
+        self.assertEqual(r.status_code, 400)
+        self.assertIsNone(db.get_agent(agent["id"])["home_x"])
+        # 숫자가 아닌 값은 거부
+        r = self.client.patch(f"/api/agents/{agent['id']}", json={"home_x": "abc", "home_y": 10})
+        self.assertIn(r.status_code, (400, 422))
+        self.assertIsNone(db.get_agent(agent["id"])["home_x"])
+
+    def test_world_size_matches_frontend(self):
+        app_js = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("var LW = 480, LH = 320", app_js)
+        self.assertEqual((db.WORLD_W, db.WORLD_H), (480.0, 320.0))
+
+
+class TestHomeMigration(unittest.TestCase):
+    def test_old_db_gets_home_columns_and_keeps_data(self):
+        import sqlite3
+        tmp = tempfile.mkdtemp(prefix="village-home-mig-")
+        prev = os.environ.get("VILLAGE_DB")
+        try:
+            old_db = os.path.join(tmp, "old.db")
+            conn = sqlite3.connect(old_db)
+            conn.execute(
+                "CREATE TABLE agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT '', "
+                "adapter_type TEXT NOT NULL DEFAULT 'manual_handoff', config TEXT NOT NULL DEFAULT '{}', "
+                "color TEXT NOT NULL DEFAULT '#6ee7b7', is_chief INTEGER NOT NULL DEFAULT 0, "
+                "in_village INTEGER NOT NULL DEFAULT 1, boss_id TEXT, status TEXT NOT NULL DEFAULT 'idle', "
+                "status_detail TEXT NOT NULL DEFAULT '', mail_pending INTEGER NOT NULL DEFAULT 0, "
+                "sort_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+            )
+            conn.execute(
+                "INSERT INTO agents (id, name, role, color, is_chief, in_village, status, sort_order, created_at, updated_at) "
+                "VALUES ('old1', '옛 주민', '역할', '#123456', 1, 1, 'idle', 0, '2026-01-01', '2026-01-01')"
+            )
+            conn.commit()
+            conn.close()
+            os.environ["VILLAGE_DB"] = old_db
+            db.init_db(seed_if_empty=False)
+            with db.get_conn() as c2:
+                cols = {r["name"] for r in c2.execute("PRAGMA table_info(agents)").fetchall()}
+            self.assertIn("home_x", cols)
+            self.assertIn("home_y", cols)
+            old = db.get_agent("old1")
+            self.assertEqual(old["name"], "옛 주민")
+            self.assertEqual(old["color"], "#123456")
+            self.assertIsNone(old["home_x"])
+            self.assertIsNone(old["home_y"])
+            upd = db.update_agent("old1", {"home_x": 10, "home_y": 20})
+            self.assertEqual((upd["home_x"], upd["home_y"]), (10.0, 20.0))
+            # 다시 실행해도 데이터·좌표가 유지되고 컬럼이 중복 생성되지 않는다(idempotent)
+            db.init_db(seed_if_empty=False)
+            db.init_db(seed_if_empty=False)
+            again = db.get_agent("old1")
+            self.assertEqual(again["name"], "옛 주민")
+            self.assertEqual((again["home_x"], again["home_y"]), (10.0, 20.0))
+            with db.get_conn() as c3:
+                names = [r["name"] for r in c3.execute("PRAGMA table_info(agents)").fetchall()]
+            self.assertEqual(names.count("home_x"), 1)
+            self.assertEqual(names.count("home_y"), 1)
+        finally:
+            if prev is None:
+                os.environ.pop("VILLAGE_DB", None)
+            else:
+                os.environ["VILLAGE_DB"] = prev
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class TestManualHandoff(VillageTestCase):
     def test_handoff_flow_and_report(self):
         task = self.send_task("naver-bird", "오늘 날씨를 확인하고 옷차림을 추천해 주세요")
@@ -815,7 +944,14 @@ class TestFrontendSyntax(unittest.TestCase):
         self.assertIn("return 's_03';", auto)
         html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
         self.assertIn('data-wx="240"', html)
+        # 드래그 위치 지정 UI
+        self.assertIn("home_x", src)
+        self.assertIn("reset-home", src)
+        self.assertIn("위치 초기화", src)
+        self.assertIn("주민 클릭: 상세 · 드래그: 위치 이동", html)
         css = (ROOT / "web" / "style.css").read_text(encoding="utf-8")
+        self.assertIn("dragging-resident", css)
+        self.assertIn("res-tag.dragging", css)
         self.assertIn("env(safe-area-inset-bottom)", css)
         self.assertIn("78dvh", css)
 

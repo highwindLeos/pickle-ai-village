@@ -502,6 +502,8 @@ class AgentCreate(BaseModel):
     skin: str = ""
     is_chief: bool = False
     in_village: bool = True
+    home_x: Optional[float] = None
+    home_y: Optional[float] = None
     boss_id: Optional[str] = None
     sort_order: Optional[int] = None
 
@@ -515,6 +517,9 @@ class AgentUpdate(BaseModel):
     skin: Optional[str] = None
     is_chief: Optional[bool] = None
     in_village: Optional[bool] = None
+    # PATCH에서 {"home_x": null, "home_y": null} 을 보내면 자동 슬롯 배치로 초기화된다.
+    home_x: Optional[float] = None
+    home_y: Optional[float] = None
     boss_id: Optional[str] = None
     sort_order: Optional[int] = None
 
