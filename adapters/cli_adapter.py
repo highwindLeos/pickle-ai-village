@@ -25,6 +25,22 @@ from .base import (
 )
 
 
+def _hidden_subprocess_kwargs() -> dict:
+    """Windows에서 pythonw.exe 실행 시 검은 CMD 콘솔 창이 뜨지 않도록 숨김 옵션을 돌려준다."""
+    if os.name != "nt":
+        return {}
+    kwargs: dict = {
+        "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    }
+    si_cls = getattr(subprocess, "STARTUPINFO", None)
+    if si_cls is not None:
+        si = si_cls()
+        si.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0)
+        si.wShowWindow = getattr(subprocess, "SW_HIDE", 0)
+        kwargs["startupinfo"] = si
+    return kwargs
+
+
 def _as_args(raw) -> list[str]:
     if raw is None:
         return []
@@ -142,6 +158,7 @@ class CliAdapter(AgentAdapter):
                 errors="replace",
                 cwd=os.path.expanduser(cwd) if cwd else None,
                 env=os.environ.copy(),
+                **_hidden_subprocess_kwargs(),
             )
         except OSError as exc:
             return AdapterResult(status="failed", error=f"CLI 실행 실패: {sanitize_error(str(exc))}")
@@ -226,6 +243,7 @@ class CliAdapter(AgentAdapter):
                     errors="replace",
                     timeout=8,
                     env=os.environ.copy(),
+                    **_hidden_subprocess_kwargs(),
                 )
                 version = ((out.stdout or out.stderr or "").strip().splitlines() or [""])[0][:80]
             except Exception as exc:
