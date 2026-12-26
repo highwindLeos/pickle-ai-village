@@ -141,8 +141,15 @@ class CliAdapter(AgentAdapter):
         argv, stdin_text = self._build_args(prompt, resolved=resolved)
         timeout_s = float(self.config.get("timeout_s") or 300)
         cwd = str(self.config.get("cwd") or "").strip() or None
-        if cwd and not Path(cwd).expanduser().is_dir():
-            return AdapterResult(status="failed", error=f"작업 폴더(cwd)가 없어요: {cwd}")
+        if cwd:
+            if not Path(cwd).expanduser().is_dir():
+                return AdapterResult(status="failed", error=f"작업 폴더(cwd)가 없어요: {cwd}")
+            effective_cwd = os.path.expanduser(cwd)
+        else:
+            # cwd 미지정 시 프로젝트 전체 파일 목록(200+)이 매번 컨텍스트에 딸려가는 것을 막는다.
+            empty_cwd = Path(__file__).resolve().parent.parent / "data" / "cli_cwd"
+            empty_cwd.mkdir(parents=True, exist_ok=True)
+            effective_cwd = str(empty_cwd)
 
         cancel_event = context.get("cancel_event")
         register_proc = context.get("register_proc")
@@ -156,7 +163,7 @@ class CliAdapter(AgentAdapter):
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                cwd=os.path.expanduser(cwd) if cwd else None,
+                cwd=effective_cwd,
                 env=os.environ.copy(),
                 **_hidden_subprocess_kwargs(),
             )
