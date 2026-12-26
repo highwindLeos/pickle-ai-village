@@ -1679,7 +1679,10 @@
     var topY = headTop - (hasCrown ? crownH + 1 : 2);
     sp.headTop = headTop;
     sp.topY = topY;
-    sp.tagAnchorY = topY - 26;   // 이름표는 말풍선 위에 겹치지 않게
+    var hasStatusBubble = (sp.oopsUntil && now < sp.oopsUntil)
+      || (st === 'working' && !(sp.cheerUntil && now < sp.cheerUntil))
+      || (st === 'needs_input' && !(sp.waveUntil && now < sp.waveUntil));
+    sp.tagAnchorY = topY - (hasStatusBubble ? 22 : 3);   // 평소엔 머리 가까이, 말풍선이 있을 때만 띄움
     if (sp.cheerUntil && now < sp.cheerUntil) {
       drawSparkleAt(c, sp.x + sp.curW * 0.5 + 4, topY - 2, 9, 0.65 + 0.3 * Math.sin(t * 9 + phase));
     }
