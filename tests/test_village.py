@@ -1807,7 +1807,9 @@ class TestUsageAndModel(VillageTestCase):
         self.assertIn("", [p["value"] for p in meta["model_presets"]["claude-code"]])
         self.assertIn("gpt-5-codex", [p["value"] for p in meta["model_presets"]["codex"]])
         self.assertIn("o4-mini", [p["value"] for p in meta["model_presets"]["codex"]])
-        self.assertIn("gemini-2.5-pro", [p["value"] for p in meta["model_presets"]["gemini"]])
+        self.assertIn("auto", [p["value"] for p in meta["model_presets"]["gemini"]])
+        self.assertIn("flash", [p["value"] for p in meta["model_presets"]["gemini"]])
+        self.assertIn("gemini-3.5-flash", [p["value"] for p in meta["model_presets"]["gemini"]])
         self.assertEqual([p["value"] for p in meta["model_presets"]["meta-muse"]],
                          ["muse-wonder-1.0", "muse-spark-1.3", "muse-ember-1.1"])
         urls = meta["usage_urls"]

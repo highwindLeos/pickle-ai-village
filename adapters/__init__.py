@@ -47,8 +47,13 @@ MODEL_PRESETS = {
     ],
     "gemini": [
         {"value": "", "label": "기본 · CLI 설정"},
-        {"value": "gemini-2.5-pro", "label": "gemini-2.5-pro"},
-        {"value": "gemini-2.5-flash", "label": "gemini-2.5-flash"},
+        {"value": "auto", "label": "auto (자동 선택 · 추천)"},
+        {"value": "flash", "label": "flash (빠른 모델)"},
+        {"value": "pro", "label": "pro (고성능 모델)"},
+        {"value": "flash-lite", "label": "flash-lite (경량 모델)"},
+        {"value": "gemini-3.5-flash", "label": "gemini-3.5-flash"},
+        {"value": "gemini-3.8-flash", "label": "gemini-3.8-flash"},
+        {"value": "gemini-3.1-pro-preview", "label": "gemini-3.1-pro-preview"},
     ],
     "meta-muse": [
         {"value": "muse-wonder-1.0", "label": "muse-wonder-1.0"},
