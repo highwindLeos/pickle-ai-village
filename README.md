@@ -3,7 +3,7 @@
 **피클(Pickle)이 촌장(허브)**이 되어, Claude Code · Codex · Gemini · 메타 뮤즈(Meta Muse) · 네이버 버드(Naver Bird) · 모두의 AI(에이닷올 · 이음큐브 · 톡톡박사) 같은 여러 AI 에이전트가 **한 마을에서 지시·협업·보고**를 주고받는 **PC용 독립 웹앱**입니다.
 
 - 따뜻한 도트/RPG 스타일 마을 화면 (자체 Canvas 픽셀아트 배경 · 외부 CDN 0)
-- **캐릭터 스킨 40종** — agent-village 아트(MIT) 27종(`codex`·`gemini`·`s_01`~`s_25`), 커스텀 남/여 캐릭터 5종(`naver_bird`·`naver_bird_boy`·`codex_girl`·`gemini_girl`·`pickle_boy`), 1차 남자아이 페어 7종(`s_01_boy`·`s_02_boy`·`s_04_boy`~`s_08_boy`), 자체 민트 도트 **피클 촌장(`pickle`)** + 마을 소품(나무·꽃·우체통·간판·왕관·편지·반짝이)
+- **캐릭터 스킨 57종** — agent-village 아트(MIT) 27종(`codex`·`gemini`·`s_01`~`s_25`), 커스텀 남/여 캐릭터 5종(`naver_bird`·`naver_bird_boy`·`codex_girl`·`gemini_girl`·`pickle_boy`), 남자아이 페어 24종(1차 `s_01_boy`·`s_02_boy`·`s_04_boy`~`s_08_boy` 7종 + 2·3차 `s_09_boy`~`s_25_boy` 17종), 자체 민트 도트 **피클 촌장(`pickle`)** + 마을 소품(나무·꽃·우체통·간판·왕관·편지·반짝이)
 - **낮/밤 테마 전환** — 낮에는 서 있는 `idle`, 밤에는 `sleep` + `zZ`(자는 모습)로 바뀌는 마을
 - 모든 모션(걷기·작업·손들기·점프 등)의 크기를 각 스킨의 `sleep`(자는 모습) 면적에 맞춰 자동 통일 (`0.85~1.45배`)
 - 주민 상태: 🟢 **일하는 중**(이동·작업 애니메이션) · 🔴 **확인/수동 입력 필요**(손들기) · ⚪ **쉬는 중**
@@ -110,7 +110,7 @@ cd pickle-ai-village
    - ✋ **진행 중인 작업** — 수동 핸드오프 카드의 `지시 복사` → 해당 AI에 붙여넣기 → 결과를 붙여넣고 `결과 제출 · 완료 보고` → 촌장·상관에게 자동 보고
    - 📨 **지시 보내기** — 보내는 사람(기본 촌장) 선택, `부하 주민에게도 연쇄 전달` 체크 시 조직도 아래 부하들에게도 같은 지시가 전달됩니다
    - 🤝 **다른 주민에게 협업 요청** — 주민 → 주민 위임 작업
-   - 🎨 **캐릭터 스킨** — 스킨 버튼 또는 `편집` 모달의 스킨 갤러리(40종 + 자동 배정)를 눌러 원하는 캐릭터로 바로 변경
+   - 🎨 **캐릭터 스킨** — 스킨 버튼 또는 `편집` 모달의 스킨 갤러리(57종 + 자동 배정)를 눌러 원하는 캐릭터로 바로 변경
    - ✏️ **편집 / 🗑 삭제** — 이름·역할·색·스킨·상관·마을 안팎·어댑터 설정. 촌장은 다른 주민을 촌장으로 지정하기 전에는 삭제할 수 없습니다
 4. **최근 작업 / 실시간 활동 로그 / 우편함**
    - 작업 상태: ⏳ 대기 · 🟢 진행 중 · ✋ 입력 대기 · ✅ 완료 · ❌ 실패 · 🚫 취소
@@ -124,10 +124,10 @@ cd pickle-ai-village
 
 ## 🎨 캐릭터 스킨과 아트 출처
 
-- **총 40종** — agent-village 아트 27종(`codex`·`gemini`·`s_01`~`s_25`) + 커스텀 남/여 페어 5종(`naver_bird` 소녀 · `naver_bird_boy` 소년 · `codex_girl` · `gemini_girl` · `pickle_boy`) + **1차 남자아이 페어 7종**(`s_01_boy` 금발 빨간모자 우체부 (소년) · `s_02_boy` 주황머리 멜빵바지 수첩 (소년) · `s_04_boy` 흑발 세일러복 (소년) · `s_05_boy` 보라 후드 영상편집 (소년) · `s_06_boy` 은보라 늑대컷 (소년) · `s_07_boy` 하늘색 웨이브 키보드 (소년) · `s_08_boy` 은발 헤드셋 엔지니어 (소년)) + 피클 촌장 민트 도트(`pickle`, 폴백)
+- **총 57종** — agent-village 아트 27종(`codex`·`gemini`·`s_01`~`s_25`) + 커스텀 남/여 페어 5종(`naver_bird` 소녀 · `naver_bird_boy` 소년 · `codex_girl` · `gemini_girl` · `pickle_boy`) + **1차 남자아이 페어 7종**(`s_01_boy` 금발 빨간모자 우체부 (소년) · `s_02_boy` 주황머리 멜빵바지 수첩 (소년) · `s_04_boy` 흑발 세일러복 (소년) · `s_05_boy` 보라 후드 영상편집 (소년) · `s_06_boy` 은보라 늑대컷 (소년) · `s_07_boy` 하늘색 웨이브 키보드 (소년) · `s_08_boy` 은발 헤드셋 엔지니어 (소년)) + **2·3차 남자아이 페어 17종**(`s_09_boy` 와인색 숏컷 후드 (소년) · `s_10_boy` 주황 숏컷 바시티 (소년) · `s_11_boy` 복숭아 숏컷 화가 (소년) · `s_12_boy` 베레모 감독 (소년) · `s_13_boy` 주황 숏컷 장바구니 (소년) · `s_14_boy` 청록 브릿지 카메라 (소년) · `s_15_boy` 초록 베레모 분홍머리 (소년) · `s_16_boy` 벙거지 모자 캠핑 (소년) · `s_17_boy` 빨간 두건 장사꾼 (소년) · `s_18_boy` 분홍 숏컷 꽃머리핀 (소년) · `s_19_boy` 장바구니 문 리트리버 (소년) · `s_20_boy` 갈색 숏컷 탐험가 가운 (소년) · `s_21_boy` 숏컷 기자 코트 (소년) · `s_22_boy` 보라 숏컷 메이드 (소년) · `s_23_boy` 안경 숏컷 작가 (소년) · `s_24_boy` 남색 숏컷 헤드폰 (소년) · `s_25_boy` 분홍 숏컷 베레모 (소년)) + 피클 촌장 민트 도트(`pickle`, 폴백)
 - 기본 매핑: 피클 촌장 `s_03`(연두머리 초록 인형 + `crown.webp`) · Claude Code `s_08` · Codex `codex` · Gemini `gemini` · 메타 뮤즈 `s_15` · 네이버 버드 `naver_bird`(소녀) · 에이닷올 `s_01` · 이음큐브 `s_14` · 톡톡박사 `s_10`
-- `skin` 값은 `pickle` · `naver_bird` · `naver_bird_boy` · `codex` · `codex_girl` · `gemini` · `gemini_girl` · `pickle_boy` · `s_01` ~ `s_25` · `s_01_boy` · `s_02_boy` · `s_04_boy` ~ `s_08_boy` 중 하나이며, 비워 두면 어댑터·역할에 맞는 기본 캐릭터가 자동 배정됩니다.
-- 새 커스텀 캐릭터 5종과 1차 남자아이 페어 7종은 흰 배경을 가장자리 BFS flood-fill 로 지워 투명 WebP 12프레임으로 만들었습니다(내부 흰 옷·양말·하이라이트는 불투명 유지, 다리 사이 같은 갇힌 배경 구멍도 제거, 높이 208px·발끝 하단 기준선 통일). 1차 페어 7종은 소녀 원본과 같은 포즈·의상 모티프·색감을 유지한 소년 버전입니다.
+- `skin` 값은 `pickle` · `naver_bird` · `naver_bird_boy` · `codex` · `codex_girl` · `gemini` · `gemini_girl` · `pickle_boy` · `s_01` ~ `s_25` · `s_01_boy` · `s_02_boy` · `s_04_boy` ~ `s_25_boy` 중 하나이며, 비워 두면 어댑터·역할에 맞는 기본 캐릭터가 자동 배정됩니다.
+- 새 커스텀 캐릭터 5종과 남자아이 페어 24종(1차 7종 + 2·3차 17종)은 흰 배경을 가장자리 BFS flood-fill 로 지워 투명 WebP 12프레임으로 만들었습니다(내부 흰 옷·양말·하이라이트는 불투명 유지, 다리 사이 같은 갇힌 배경 구멍도 제거, 높이 208px·발끝 하단 기준선 통일). 남자아이 페어는 소녀 원본과 같은 포즈·의상 모티프·색감을 유지한 소년 버전입니다(`s_19_boy` 는 골든 리트리버 강아지 마스코트의 소년 페어).
 - 기존 DB의 옛 기본 스킨(촌장 `pickle`, 네이버 버드 `s_03`)은 서버를 다시 시작할 때 자동으로 `s_03` / `naver_bird` 로 이동합니다(사용자가 직접 고른 다른 스킨은 유지).
 - 아트 파일은 `web/art/<skin>/<frame>.webp` 와 `web/art/props/` 에 있습니다. (idle · walkA · walkB · work · raise · sleep · cheer · oops · wave · phone · tea · portrait)
 - 캐릭터·소품 이미지 출처: **agent-village — 강C (MIT License, Copyright (c) 2026 강C)**. 원본 PNG를 WebP로 축소·재인코딩해 포함했습니다.
@@ -335,14 +335,14 @@ pickle-ai-village/
 │   ├── manifest.json        # PWA 매니페스트 (앱 이름·아이콘 192/512·standalone)
 │   ├── sw.js                # 최소 서비스 워커 (PWA 설치 요건용, 캐시 없음)
 │   ├── favicon.ico          # 파비콘 (app-icon.ico 와 같은 멀티사이즈 ICO)
-│   └── art/                 # 스킨 40종(agent-village 27종 + 커스텀 5종 + 남자아이 페어 7종 webp) + props WebP, about.json, manifest.json
+│   └── art/                 # 스킨 57종(agent-village 27종 + 커스텀 5종 + 남자아이 페어 24종 webp) + props WebP, about.json, manifest.json
 │       ├── app-icon.ico     # 앱 아이콘 16/32/48/64/128/256 멀티사이즈 ICO
 │       ├── app-icon-192.png / app-icon-512.png  # PWA·홈 화면 아이콘 (피클 촌장 s_03 초상화)
 │       ├── LICENSE-agent-village.txt   # agent-village 아트 MIT 라이선스 원문
 │       └── props/           # tree · flowers · mailbox · mailboxFlag · letter · sign · crown · sparkle
 ├── config/agents.example.json  # 기본 주민 9명 프리셋 (skin 매핑 포함)
 ├── THIRD_PARTY_NOTICES.md   # 제3자 저작물(MIT) 고지
-├── tests/test_village.py    # 자동 테스트 89개 (unittest)
+├── tests/test_village.py    # 자동 테스트 93개 (unittest)
 ├── requirements.txt
 ├── .env.example
 ├── install.bat / start.bat  # Windows 설치 / 실행 (start.bat = 콘솔 로그 보며 디버그용)

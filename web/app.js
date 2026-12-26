@@ -185,6 +185,8 @@
   // 1차 남자아이 페어 스킨 (s_01·s_02·s_04~s_08)
   var SKIN_PAIR_IDS = [1, 2, 4, 5, 6, 7, 8];
   for (var _pbi = 0; _pbi < SKIN_PAIR_IDS.length; _pbi++) SKIN_IDS_DEFAULT.push('s_0' + SKIN_PAIR_IDS[_pbi] + '_boy');
+  // 2·3차 남자아이 페어 스킨 (s_09~s_25)
+  for (var _pbi2 = 9; _pbi2 <= 25; _pbi2++) SKIN_IDS_DEFAULT.push('s_' + (_pbi2 < 10 ? '0' : '') + _pbi2 + '_boy');
   var FRAMES_DEFAULT = ['idle', 'walkA', 'walkB', 'work', 'raise', 'sleep', 'cheer', 'oops', 'wave', 'phone', 'tea', 'portrait'];
 
   var art = {
@@ -221,8 +223,8 @@
     if (!sm) return false;
     var sn = parseInt(sm[1], 10);
     if (sn < 1 || sn > 25) return false;
-    // 1차 남자아이 페어는 s_01·s_02·s_04~s_08 만 존재
-    if (sm[2]) return sn === 1 || sn === 2 || (sn >= 4 && sn <= 8);
+    // 남자아이 페어: 1차 s_01·s_02·s_04~s_08 + 2·3차 s_09~s_25 (s_03_boy 없음)
+    if (sm[2]) return sn === 1 || sn === 2 || (sn >= 4 && sn <= 25);
     return true;
   }
 

@@ -56,11 +56,12 @@ WEB_DIR = BASE_DIR / "web"
 
 # 캐릭터 스킨(web/art/<skin>/) — pickle 은 자체 민트 도트 폴백,
 # naver_bird/naver_bird_boy·codex_girl·gemini_girl·pickle_boy 는 새 커스텀 캐릭터 아트,
-# s_01~s_25 는 agent-village 아트(MIT), s_01_boy·s_02_boy·s_04_boy~s_08_boy 는 1차 남자아이 페어 아트.
+# s_01~s_25 는 agent-village 아트(MIT), s_01_boy·s_02_boy·s_04_boy~s_08_boy 는 1차 남자아이 페어 아트,
+# s_09_boy~s_25_boy 는 2·3차 남자아이 페어 아트(s_19_boy 는 골든 리트리버 강아지 소년 페어).
 # 피클 촌장 기본 스킨은 s_03(연두머리 초록 인형), 네이버 버드 기본 스킨은 naver_bird(소녀).
 SKINS = (
     "pickle", "naver_bird", "naver_bird_boy", "codex", "codex_girl", "gemini", "gemini_girl", "pickle_boy",
-) + tuple(f"s_{i:02d}" for i in range(1, 26)) + tuple(f"s_{i:02d}_boy" for i in (1, 2, 4, 5, 6, 7, 8))
+) + tuple(f"s_{i:02d}" for i in range(1, 26)) + tuple(f"s_{i:02d}_boy" for i in (1, 2) + tuple(range(4, 26)))
 
 BRIDGE = BridgeSync()
 EXECUTOR = ThreadPoolExecutor(max_workers=6, thread_name_prefix="village-worker")

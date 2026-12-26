@@ -749,6 +749,329 @@
     "tea",
     "portrait"
    ]
+  },
+  {
+   "id": "s_09_boy",
+   "name": "와인색 숏컷 후드 (소년)",
+   "desc": "와인색 포니테일 후드·새들백 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_10_boy",
+   "name": "주황 숏컷 바시티 (소년)",
+   "desc": "주황 별머리핀 바시티 재킷 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_11_boy",
+   "name": "복숭아 숏컷 화가 (소년)",
+   "desc": "복숭아 단발 물감 작업복 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_12_boy",
+   "name": "베레모 감독 (소년)",
+   "desc": "베레모 감독 재킷·카메라 가방 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_13_boy",
+   "name": "주황 숏컷 장바구니 (소년)",
+   "desc": "주황 땋은머리 베레모 장바구니 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_14_boy",
+   "name": "청록 브릿지 카메라 (소년)",
+   "desc": "청록 브릿지 파카·헤드폰 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_15_boy",
+   "name": "초록 베레모 분홍머리 (소년)",
+   "desc": "초록 베레모 분홍 숏컷 케이프 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_16_boy",
+   "name": "벙거지 모자 캠핑 (소년)",
+   "desc": "벙거지 모자 캠핑 배낭 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_17_boy",
+   "name": "빨간 두건 장사꾼 (소년)",
+   "desc": "빨간 두건 앞치마 장사꾼 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_18_boy",
+   "name": "분홍 숏컷 꽃머리핀 (소년)",
+   "desc": "분홍 사이드포니 리본·가방 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_19_boy",
+   "name": "장바구니 문 리트리버 (소년)",
+   "desc": "골든 리트리버 강아지 마스코트 소년 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_20_boy",
+   "name": "갈색 숏컷 탐험가 가운 (소년)",
+   "desc": "갈색머리 탐험가 가운·나침반 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_21_boy",
+   "name": "숏컷 기자 코트 (소년)",
+   "desc": "단발 기자 트렌치코트·메신저백 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_22_boy",
+   "name": "보라 숏컷 메이드 (소년)",
+   "desc": "보라 땋은머리 메이드 앞치마 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_23_boy",
+   "name": "안경 숏컷 작가 (소년)",
+   "desc": "안경 긴머리 니트 작가 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_24_boy",
+   "name": "남색 숏컷 헤드폰 (소년)",
+   "desc": "남색머리 헤드폰 아가일 카디건 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
+  },
+  {
+   "id": "s_25_boy",
+   "name": "분홍 숏컷 베레모 (소년)",
+   "desc": "분홍 웨이브 베레모 후디 남자아이 페어",
+   "frames": [
+    "idle",
+    "walkA",
+    "walkB",
+    "work",
+    "raise",
+    "sleep",
+    "cheer",
+    "oops",
+    "wave",
+    "phone",
+    "tea",
+    "portrait"
+   ]
   }
  ],
  "props": [
