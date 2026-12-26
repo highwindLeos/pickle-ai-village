@@ -3322,7 +3322,7 @@
     if (!box) return;
     var ids = (state.skins && state.skins.length) ? state.skins : SKIN_IDS_DEFAULT;
     var html = ['<button type="button" class="skin-chip' + (!selected ? ' active' : '') + '" data-skin="" role="option" aria-selected="' + (!selected ? 'true' : 'false') + '" title="자동 배정 — 어댑터·역할에 맞는 기본 캐릭터">' +
-      '<span class="skin-auto" style="font-size:13px">자동</span><span class="skin-nm">자동 배정</span></button>'];
+      '<span class="skin-auto" style="font-size:14px">자동</span><span class="skin-nm">자동 배정</span></button>'];
     ids.forEach(function (id) {
       var meta = skinInfo(id);
       var thumb = id === 'pickle'
@@ -3338,7 +3338,7 @@
         var skin = img.getAttribute('data-skin-thumb');
         var sp = document.createElement('span');
         sp.className = 'pick-face';
-        sp.style.cssText = 'width:34px;height:34px;border-radius:10px;background:#c9b68f;color:#3a2a17;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px;';
+        sp.style.cssText = 'width:34px;height:34px;border-radius:10px;background:#c9b68f;color:#3a2a17;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:15px;';
         sp.textContent = (skin || '?').replace('s_', '');
         if (img.parentNode) img.parentNode.replaceChild(sp, img);
       });
