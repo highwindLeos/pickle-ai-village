@@ -46,14 +46,55 @@
    ```
    → 바탕 화면에 **Pickle AI Village** 아이콘이 생깁니다. 두 번 누르면 서버가 꺼져 있을 때는 **cmd·PowerShell·파이썬 콘솔 창 없이** 조용히 시작해 앱 창(Edge/Chrome 앱 모드, 아이콘은 피클 AI 마을)으로 열고, 이미 켜져 있으면 앱 창만 엽니다(`launch.vbs`, `.env`의 `HOST`·`PORT` 사용). 끄기는 화면 상단의 `⏻ 종료` 버튼 또는 `.\stop.bat`. (`git pull` 로 업데이트했으면 `create_shortcut.bat` 을 한 번 다시 실행하세요)
 
-### macOS / Linux
+### macOS
+
+Windows용 바탕 화면 아이콘·숨김 실행 스크립트(`create_shortcut.bat` · `launch.vbs` · `launch.bat` · `stop.bat`)는 macOS에서 지원되지 않습니다. macOS에서는 터미널에서 `install.sh` · `start.sh` 로 설치·실행합니다.
+
+1. **사전 준비** — Python 3.10+ 와 Git을 확인합니다.
+   ```bash
+   python3 --version
+   git --version
+   ```
+   없으면 [Homebrew](https://brew.sh/)로 설치합니다.
+   ```bash
+   brew install python git
+   ```
+2. **저장소 받기 & 설치**
+   ```bash
+   cd ~/Documents
+   git clone https://github.com/highwindLeos/pickle-ai-village.git
+   cd pickle-ai-village
+   chmod +x install.sh start.sh
+   ./install.sh
+   ```
+   `install.sh` 가 가상환경(`.venv`) 생성 → `requirements.txt` 패키지 설치 → `.env.example`을 `.env`로 복사(이미 있으면 그대로 유지)까지 자동으로 합니다. 저장소에는 실행 권한이 저장돼 있지 않아 처음 한 번 `chmod +x install.sh start.sh` 가 필요합니다(`install.sh` 도 끝에서 두 스크립트에 실행 권한을 다시 부여합니다).
+3. **(선택) `.env` 설정** — 기본값으로도 바로 동작합니다. 피클 우편함(`pickle-claude-bridge`)을 연결할 때만 `.env` 의 `BRIDGE_DIR` 에 로컬 클론 경로를 적으세요.
+   ```env
+   BRIDGE_DIR=/Users/<내계정명>/Documents/pickle-claude-bridge
+   ```
+   비워 둬도 우편함 외 모든 기능은 정상 동작합니다. `HOST`·`PORT`·API 키 등 나머지 항목은 아래 **설정 (.env)** 표를 참고하세요.
+4. **기동**
+   ```bash
+   ./start.sh
+   ```
+   → 브라우저가 `http://127.0.0.1:8792` 로 자동으로 열립니다(`VILLAGE_OPEN_BROWSER=1`). `.venv` 가 없으면 `install.sh` 를 먼저 실행하고, `.env` 가 없으면 `.env.example` 을 복사합니다.
+5. **종료 · 업데이트**
+   - 종료: 화면 상단의 `⏻ 종료` 버튼 → 확인 모달에서 `종료`, 또는 실행 중인 터미널에서 `Ctrl + C`.
+   - 업데이트: 종료 후 `git pull` → 다시 `./start.sh`. 브라우저 화면이 그대로면 `Cmd + Shift + R` 로 새로고침합니다.
+
+> **macOS에서 독립 창으로 쓰기** — Chrome·Edge에서 `http://127.0.0.1:8792` 를 연 뒤 주소창 오른쪽의 **앱 설치** 아이콘을 누르면 주소창·탭 없는 독립 창처럼 쓸 수 있습니다(아래 "바탕 화면 · 모바일 홈 화면 아이콘"의 PWA 설치와 같습니다).
+
+### Linux
 
 ```bash
 git clone https://github.com/highwindLeos/pickle-ai-village.git
 cd pickle-ai-village
+chmod +x install.sh start.sh
 ./install.sh
 ./start.sh
 ```
+
+- `python3 -m venv` 가 없는 배포판(예: Debian/Ubuntu)에서는 `python3-venv` 패키지를 먼저 설치하세요(예: `sudo apt install python3 python3-venv git`).
 
 ### 설정 (.env)
 
