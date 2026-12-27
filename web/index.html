@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/art/app-icon-192.png">
   <link rel="apple-touch-icon" href="/art/app-icon-192.png">
   <link rel="manifest" href="/manifest.json">
-  <link rel="stylesheet" href="/style.css?v=20261227-hair1">
+  <link rel="stylesheet" href="/style.css?v=20261228-bgm1">
 </head>
 <body data-theme="day">
   <header class="hud" id="hud">
@@ -41,6 +41,10 @@
         <svg class="ic ic-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"/></svg>
         <svg class="ic ic-moon" viewBox="0 0 24 24"><path d="M20.5 14.6A8.6 8.6 0 1 1 9.4 3.5a7 7 0 0 0 11.1 11.1Z"/></svg>
         <span id="theme-label" class="btn-txt">밤 마을</span>
+      </button>
+      <button id="btn-bgm" class="btn bgm-btn" type="button" aria-pressed="false" title="마을 BGM 플레이어 (유튜브 링크)" aria-label="마을 BGM 플레이어">
+        <span class="btn-txt">🎵 BGM</span>
+        <span class="bgm-live-dot" aria-hidden="true"></span>
       </button>
       <button id="btn-org" class="btn" type="button" title="조직도 보기">
         <svg class="ic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v3.5M6 16v-2.5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1V16"/></svg>
@@ -107,6 +111,54 @@
       </section>
     </aside>
   </main>
+
+  <!-- 마을 BGM 플레이어 (유튜브 IFrame Player API · 공식 임베드 재생) -->
+  <section id="bgm-panel" class="bgm-panel hidden" aria-hidden="true" aria-label="마을 BGM 플레이어">
+    <div class="bgm-head">
+      <h2><span aria-hidden="true">🎵</span> 마을 BGM</h2>
+      <button id="bgm-close" class="bgm-x" type="button" aria-label="BGM 패널 닫기" title="패널 닫기 (음악은 계속 재생)">✕</button>
+    </div>
+    <div class="bgm-now">
+      <div id="bgm-now-title" class="bgm-now-title">재생할 BGM을 추가해 보세요</div>
+      <div class="bgm-now-meta">
+        <span id="bgm-status" class="bgm-status idle">대기</span>
+        <span id="bgm-now-sub" class="muted"></span>
+      </div>
+    </div>
+    <div class="bgm-controls" role="group" aria-label="BGM 재생 컨트롤">
+      <button id="bgm-prev" class="bgm-ctl" type="button" title="이전 곡" aria-label="이전 곡">⏮</button>
+      <button id="bgm-play" class="bgm-ctl primary" type="button" title="재생 / 일시정지" aria-label="재생 또는 일시정지">▶</button>
+      <button id="bgm-next" class="bgm-ctl" type="button" title="다음 곡" aria-label="다음 곡">⏭</button>
+      <button id="bgm-loop" class="bgm-ctl" type="button" title="반복 모드: 전체" aria-label="반복 모드 전환">🔁</button>
+      <button id="bgm-mute" class="bgm-ctl" type="button" title="음소거" aria-label="음소거" aria-pressed="false">🔊</button>
+    </div>
+    <div id="bgm-loop-label" class="bgm-subline">반복: 전체</div>
+    <label class="bgm-volume" for="bgm-volume">
+      <span>볼륨</span>
+      <input id="bgm-volume" type="range" min="0" max="100" step="1" value="60" aria-label="BGM 볼륨">
+      <output id="bgm-volume-val" for="bgm-volume">60</output>
+    </label>
+    <div id="bgm-error" class="bgm-error hidden" role="alert">
+      <span id="bgm-error-text"></span>
+      <a id="bgm-error-link" class="bgm-link" href="#" target="_blank" rel="noopener noreferrer">원본 YouTube에서 열기 ↗</a>
+    </div>
+    <form id="bgm-add-form" class="bgm-add" autocomplete="off">
+      <input id="bgm-url" type="text" inputmode="url" maxlength="2048" placeholder="유튜브 영상·재생목록 링크 붙여넣기" aria-label="유튜브 링크">
+      <input id="bgm-title" type="text" maxlength="120" placeholder="제목 (선택 · 비우면 자동)" aria-label="제목 (선택)">
+      <button id="bgm-add-btn" type="submit" class="btn small primary">＋ 추가</button>
+    </form>
+    <div id="bgm-preview-slot" class="bgm-preview-slot" aria-label="영상 미리보기 자리"></div>
+    <div id="bgm-list" class="bgm-list" aria-label="저장된 BGM 목록"></div>
+    <div class="bgm-foot">
+      <button id="bgm-preview-toggle" class="btn tiny ghost" type="button" aria-pressed="false" title="영상 미리보기 보기/숨기기">영상 미리보기</button>
+      <a id="bgm-open-link" class="btn tiny ghost" href="#" target="_blank" rel="noopener noreferrer">YouTube에서 열기 ↗</a>
+    </div>
+  </section>
+
+  <!-- 항상 DOM에 살아 있는 BGM 플레이어 도크 (display:none 이면 재생이 끊길 수 있어 투명하게 유지) -->
+  <div id="bgm-dock" class="bgm-dock" aria-hidden="true">
+    <div id="bgm-player-host"></div>
+  </div>
 
   <!-- 주민 상세 패널 -->
   <div id="drawer-backdrop" class="backdrop hidden"></div>
@@ -281,6 +333,6 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=20261227-hair1"></script>
+  <script src="/app.js?v=20261228-bgm1"></script>
 </body>
 </html>

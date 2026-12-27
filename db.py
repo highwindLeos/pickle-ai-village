@@ -1,7 +1,7 @@
 """피클 AI 마을 — SQLite 저장소 (data/village.db)
 
 테이블: agents(주민) · tasks(지시/협업 작업) · messages(대화·로그) ·
-        mailbox_events(우편함 동기화 기록) · settings(설정)
+        mailbox_events(우편함 동기화 기록) · settings(설정) · bgm_tracks(마을 BGM)
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DB_PATH = BASE_DIR / "data" / "village.db"
@@ -135,6 +136,17 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT NOT NULL DEFAULT ''
 );
 
+-- 마을 BGM 플레이어: 유튜브 영상/재생목록 링크 (영상 추출·다운로드 없이 IFrame Player API로 재생)
+CREATE TABLE IF NOT EXISTS bgm_tracks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'video',
+    youtube_id TEXT NOT NULL DEFAULT '',
+    playlist_id TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
 -- 실행 1건마다 기록하는 AI 사용량 (실측 토큰 · 추정 토큰 · API rate-limit 헤더 · quota_error)
 CREATE TABLE IF NOT EXISTS usage_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -162,6 +174,7 @@ CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(created_at);
 CREATE INDEX IF NOT EXISTS idx_mailbox_path ON mailbox_events(folder, filename, direction);
 CREATE INDEX IF NOT EXISTS idx_usage_agent ON usage_logs(agent_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_usage_created ON usage_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_bgm_tracks_created ON bgm_tracks(created_at);
 """
 
 
@@ -678,6 +691,256 @@ def set_setting(key: str, value: str) -> None:
             "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (key, value),
         )
+
+
+# ---------------------------------------------------------------- BGM (유튜브 링크 플레이어)
+
+BGM_KINDS = ("video", "playlist")
+BGM_LOOP_MODES = ("off", "all", "one")
+BGM_SETTINGS_KEY = "bgm_settings"
+BGM_DEFAULT_SETTINGS = {"volume": 60, "loop_mode": "all", "muted": False, "last_track_id": None}
+
+_YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_YOUTUBE_PLAYLIST_RE = re.compile(r"^[A-Za-z0-9_-]{2,128}$")
+_YOUTUBE_HOSTS = {
+    "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
+    "youtu.be", "www.youtu.be", "youtube-nocookie.com", "www.youtube-nocookie.com",
+}
+
+
+class BgmError(ValueError):
+    """BGM 링크·설정 검증 오류 (API에서는 400으로 변환)."""
+
+
+def parse_youtube_url(value) -> dict:
+    """유튜브 영상·재생목록 링크(또는 11자리 영상 ID)를 검증해 종류·ID·표준 링크를 돌려준다.
+
+    허용: youtube.com/watch?v=ID · youtu.be/ID · /shorts/ID · /live/ID · /embed/ID ·
+          youtube.com/playlist?list=LIST · watch?v=ID&list=LIST · 11자리 영상 ID 직접 입력.
+    그 외 도메인·형식은 BgmError 로 거부한다 (XSS·잘못된 링크 차단).
+    """
+    if not isinstance(value, str):
+        raise BgmError("유튜브 영상이나 재생목록 링크를 입력해 주세요.")
+    raw = value.strip()
+    if not raw:
+        raise BgmError("유튜브 영상이나 재생목록 링크를 입력해 주세요.")
+    if len(raw) > 2048:
+        raise BgmError("링크가 너무 길어요. 유튜브 영상·재생목록 링크만 넣어 주세요.")
+    if _YOUTUBE_ID_RE.match(raw):
+        return {
+            "kind": "video", "youtube_id": raw, "playlist_id": "",
+            "url": f"https://www.youtube.com/watch?v={raw}",
+        }
+    s = raw
+    if "://" not in s:
+        if s.startswith("//"):
+            s = "https:" + s
+        elif re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", s):
+            raise BgmError("유튜브(http/https) 링크만 추가할 수 있어요.")
+        else:
+            s = "https://" + s
+    try:
+        parts = urlsplit(s)
+        host = (parts.hostname or "").lower().rstrip(".")
+        _ = parts.port  # 잘못된 포트 형식이면 ValueError
+    except ValueError:
+        raise BgmError("링크 형식이 올바르지 않아요.")
+    if parts.scheme.lower() not in ("http", "https") or host not in _YOUTUBE_HOSTS:
+        raise BgmError("YouTube 링크만 추가할 수 있어요. (youtube.com · youtu.be)")
+    if parts.username or parts.password:
+        raise BgmError("링크 형식이 올바르지 않아요.")
+    segs = [seg for seg in (parts.path or "/").split("/") if seg]
+    query = parse_qs(parts.query or "", keep_blank_values=False)
+
+    def first(name: str) -> str:
+        vals = query.get(name) or []
+        return vals[0].strip() if vals else ""
+
+    raw_list = first("list")
+    playlist_id = ""
+    if raw_list:
+        playlist_id = raw_list if _YOUTUBE_PLAYLIST_RE.match(raw_list) else ""
+        if not playlist_id:
+            raise BgmError("재생목록 ID가 올바르지 않아요. 링크를 다시 확인해 주세요.")
+
+    video_id = ""
+    if host in ("youtu.be", "www.youtu.be"):
+        if segs:
+            video_id = segs[0] if _YOUTUBE_ID_RE.match(segs[0]) else ""
+            if not video_id:
+                raise BgmError("유튜브 영상 ID를 찾을 수 없어요. 링크를 다시 확인해 주세요.")
+        elif not playlist_id:
+            raise BgmError("유튜브 영상 ID를 찾을 수 없어요. 링크를 다시 확인해 주세요.")
+    else:
+        head = segs[0].lower() if segs else ""
+        if head == "watch":
+            raw_v = first("v")
+            if raw_v:
+                video_id = raw_v if _YOUTUBE_ID_RE.match(raw_v) else ""
+                if not video_id:
+                    raise BgmError("유튜브 영상 ID가 올바르지 않아요. 링크를 다시 확인해 주세요.")
+            if not video_id and not playlist_id:
+                raise BgmError("유튜브 영상 ID가 없어요. 영상이나 재생목록 링크를 붙여넣어 주세요.")
+        elif head in ("shorts", "live", "embed", "v"):
+            if len(segs) >= 2:
+                video_id = segs[1] if _YOUTUBE_ID_RE.match(segs[1]) else ""
+            if not video_id:
+                raise BgmError("유튜브 영상 ID를 찾을 수 없어요. 링크를 다시 확인해 주세요.")
+        elif head == "playlist":
+            if not playlist_id:
+                raise BgmError("재생목록 ID(list)가 없어요. 재생목록 링크를 다시 확인해 주세요.")
+        else:
+            raise BgmError("지원하지 않는 YouTube 주소예요. 영상·Shorts·재생목록 링크를 붙여넣어 주세요.")
+
+    if video_id:
+        url = f"https://www.youtube.com/watch?v={video_id}"
+        if playlist_id:
+            url += f"&list={playlist_id}"
+        return {"kind": "video", "youtube_id": video_id, "playlist_id": playlist_id, "url": url}
+    return {
+        "kind": "playlist", "youtube_id": "", "playlist_id": playlist_id,
+        "url": f"https://www.youtube.com/playlist?list={playlist_id}",
+    }
+
+
+def bgm_fallback_title(kind: str, youtube_id: str, playlist_id: str) -> str:
+    ident = youtube_id or playlist_id or "unknown"
+    return f"YouTube BGM ({ident})"
+
+
+def _bgm_row(row) -> dict:
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "url": row["url"],
+        "kind": row["kind"],
+        "youtube_id": row["youtube_id"],
+        "playlist_id": row["playlist_id"],
+        "created_at": row["created_at"],
+    }
+
+
+def list_bgm_tracks() -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM bgm_tracks ORDER BY id ASC").fetchall()
+    return [_bgm_row(r) for r in rows]
+
+
+def get_bgm_track(track_id: int) -> dict | None:
+    try:
+        tid = int(track_id)
+    except (TypeError, ValueError):
+        return None
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM bgm_tracks WHERE id = ?", (tid,)).fetchone()
+    return _bgm_row(row) if row else None
+
+
+def add_bgm_track(title: str, parsed: dict) -> dict:
+    kind = parsed.get("kind") if parsed.get("kind") in BGM_KINDS else "video"
+    youtube_id = parsed.get("youtube_id") or ""
+    playlist_id = parsed.get("playlist_id") or ""
+    url = parsed.get("url") or ""
+    clean_title = str(title or "").strip()[:120] or bgm_fallback_title(kind, youtube_id, playlist_id)
+    with get_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO bgm_tracks (title, url, kind, youtube_id, playlist_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (clean_title, url, kind, youtube_id, playlist_id, now_iso()),
+        )
+        row = conn.execute("SELECT * FROM bgm_tracks WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return _bgm_row(row)
+
+
+def delete_bgm_track(track_id: int) -> bool:
+    try:
+        tid = int(track_id)
+    except (TypeError, ValueError):
+        return False
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM bgm_tracks WHERE id = ?", (tid,))
+        if cur.rowcount:
+            # 이 트랙을 가리키던 last_track_id 는 null 로 정리
+            row = conn.execute("SELECT value FROM settings WHERE key = ?", (BGM_SETTINGS_KEY,)).fetchone()
+            try:
+                stored = json.loads(row["value"]) if row and row["value"] else {}
+            except Exception:
+                stored = {}
+            if isinstance(stored, dict) and stored.get("last_track_id") == tid:
+                stored["last_track_id"] = None
+                conn.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (BGM_SETTINGS_KEY, json.dumps(stored, ensure_ascii=False)),
+                )
+        return bool(cur.rowcount)
+
+
+def _clean_bgm_settings(raw) -> dict:
+    out = dict(BGM_DEFAULT_SETTINGS)
+    if not isinstance(raw, dict):
+        return out
+    vol = raw.get("volume")
+    if isinstance(vol, (int, float)) and not isinstance(vol, bool):
+        out["volume"] = max(0, min(100, int(vol)))
+    if raw.get("loop_mode") in BGM_LOOP_MODES:
+        out["loop_mode"] = raw["loop_mode"]
+    if isinstance(raw.get("muted"), bool):
+        out["muted"] = raw["muted"]
+    lt = raw.get("last_track_id")
+    if isinstance(lt, int) and not isinstance(lt, bool):
+        out["last_track_id"] = lt
+    return out
+
+
+def get_bgm_settings() -> dict:
+    raw_text = get_setting(BGM_SETTINGS_KEY, "")
+    try:
+        raw = json.loads(raw_text) if raw_text else {}
+    except Exception:
+        raw = {}
+    settings = _clean_bgm_settings(raw)
+    if settings["last_track_id"] is not None and not get_bgm_track(settings["last_track_id"]):
+        settings["last_track_id"] = None
+    return settings
+
+
+def update_bgm_settings(patch: dict) -> dict:
+    if not isinstance(patch, dict):
+        raise BgmError("설정 형식이 올바르지 않아요.")
+    allowed = {"volume", "loop_mode", "muted", "last_track_id"}
+    unknown = [k for k in patch if k not in allowed]
+    if unknown:
+        raise BgmError(f"알 수 없는 BGM 설정이에요: {', '.join(sorted(map(str, unknown)))}")
+    current = get_bgm_settings()
+    if "volume" in patch:
+        v = patch["volume"]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or float(v) != int(v):
+            raise BgmError("볼륨은 0~100 사이의 숫자여야 해요.")
+        vi = int(v)
+        if vi < 0 or vi > 100:
+            raise BgmError("볼륨은 0~100 사이여야 해요.")
+        current["volume"] = vi
+    if "loop_mode" in patch:
+        lm = patch["loop_mode"]
+        if lm not in BGM_LOOP_MODES:
+            raise BgmError("반복 모드는 off · all · one 중 하나여야 해요.")
+        current["loop_mode"] = lm
+    if "muted" in patch:
+        m = patch["muted"]
+        if not isinstance(m, bool):
+            raise BgmError("muted 는 true 또는 false 여야 해요.")
+        current["muted"] = m
+    if "last_track_id" in patch:
+        lt = patch["last_track_id"]
+        if lt is None:
+            current["last_track_id"] = None
+        else:
+            if isinstance(lt, bool) or not isinstance(lt, int):
+                raise BgmError("last_track_id 는 정수 또는 null 이어야 해요.")
+            if not get_bgm_track(lt):
+                raise BgmError("존재하지 않는 BGM 트랙이에요.")
+            current["last_track_id"] = lt
+    set_setting(BGM_SETTINGS_KEY, json.dumps(current, ensure_ascii=False))
+    return current
 
 
 # ---------------------------------------------------------------- usage logs

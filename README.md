@@ -93,7 +93,7 @@ cd pickle-ai-village
 
 ## 🖥 화면 사용법
 
-1. **상단 HUD** — 나무 프레임 마을 현황판(🟢 일하는 중 / 🔴 확인 필요 / ⚪ 쉬는 중 / 우편함 뱃지), 우측 액션 바(`🌙/☀️ 낮·밤 전환`, `조직도`, `목록·로그`, `우편함 동기화`, `＋ 새 주민 추가`, `⏻ 종료`(서버 종료))
+1. **상단 HUD** — 나무 프레임 마을 현황판(🟢 일하는 중 / 🔴 확인 필요 / ⚪ 쉬는 중 / 우편함 뱃지), 우측 액션 바(`🌙/☀️ 낮·밤 전환`, `🎵 BGM`, `조직도`, `목록·로그`, `우편함 동기화`, `＋ 새 주민 추가`, `⏻ 종료`(서버 종료))
 2. **마을 캔버스** — 중앙 민트 돌바닥 광장의 촌장 우체국 앞에 **피클 촌장**이 있고, 나머지 주민은 각자 스킨 캐릭터로 광장에 모여 있습니다. 주민 이름표 또는 캐릭터를 누르면 오른쪽 **상세 패널**이 열리고, 주민을 **마우스·터치로 드래그**하면 그 자리로 이동해 위치가 SQLite에 저장됩니다(`위치 초기화`로 자동 배치 복귀).
    - **낮/밤 테마** — 기본은 낮(`day`)이며, 낮에는 쉬는 주민이 `idle`(서 있는 모습), 밤에는 `sleep` + `zZ`(자는 모습)로 표시됩니다. 선택한 테마는 브라우저에 기억됩니다.
    - 상태별 애니메이션: 일하는 중 `walkA↔walkB`/`work` · 확인 필요 `raise` · 쉬는 중 `idle`/`sleep`+`zZ` · 완료 직후 `cheer` · 실패 `oops` · 편지 전달 `phone` · 휴식 `tea`
@@ -119,6 +119,19 @@ cd pickle-ai-village
    - **PC 와이드 화면**: 마을이 화면 전체를 채우고(좌우는 잔디·숲으로 자연스럽게 연장) 좌상단 현황판 · 우상단 액션 바 · 우측 슬라이드 상세 드로어
    - **모바일(≤768px)**: 광장 중심 자동 줌 + 빈 땅 한 손가락 드래그 패닝(주민 위를 드래그하면 주민 이동), 컴팩트 HUD(버튼 가로 스크롤·44px 터치 영역), 상세 패널은 하단 바텀시트 드로어
 6. **모바일 접속** — PC의 `.env`에서 `HOST=0.0.0.0` 으로 바꾸고 재시작한 뒤, 폰에서 `http://<PC 내부 IP>:8792` 접속 (집 와이파이 안에서만 사용하세요)
+
+---
+
+## 🎵 마을 BGM 플레이어 (유튜브 링크)
+
+상단 HUD의 **`🎵 BGM`** 버튼으로 마을 배경음악 플레이어를 열 수 있습니다. 음원 추출·다운로드 없이 **공식 YouTube IFrame Player API**(`https://www.youtube.com/iframe_api`)로 브라우저에서 바로 재생합니다.
+
+- **링크 추가** — `youtube.com/watch?v=ID` · `m.youtube.com` · `music.youtube.com` · `youtu.be/ID` · `youtube.com/shorts/ID` · `live/ID` · `embed/ID` · `youtube.com/playlist?list=...` · `watch?v=ID&list=...`(영상+재생목록) · 11자리 영상 ID 직접 입력. 허용 도메인(youtube.com·youtu.be) 외에는 서버가 거부합니다.
+- **제목 자동 입력** — 제목을 비우면 YouTube 공개 oEmbed(`youtube.com/oembed`)로 가져오고 실패하면 `YouTube BGM (영상ID)`로 저장합니다.
+- **컨트롤** — `⏮ 이전` · `▶/⏸ 재생·일시정지` · `⏭ 다음` · `🔁 반복 모드(전체 → 한 곡 → 끔)` · `🔊 음소거` · `볼륨(0~100)` · 저장된 목록(클릭 재생, `✕` 삭제). 설정은 SQLite에 저장됩니다.
+- **패널을 닫아도 음악은 계속** — 플레이어는 화면 안의 투명 도크(`#bgm-dock`)에 살아 있어 마을을 보거나 1:1 대화를 하는 동안에도 끊기지 않습니다. **`영상 미리보기`**를 켜면 패널 안에 240×135 영상이 보입니다.
+- **재생 제한 안내** — 임베드가 막힌 영상(오류 100·101·150 등)은 실패하면 `이 영상은 외부 재생이 제한된 영상이에요. 원본 YouTube에서 열어 주세요.` 안내와 원본 링크 버튼을 보여 줍니다.
+- **API** — `GET /api/bgm` · `POST /api/bgm/tracks` · `DELETE /api/bgm/tracks/{id}` · `PATCH /api/bgm/settings`
 
 ---
 
@@ -308,6 +321,10 @@ curl -X POST http://127.0.0.1:8792/api/agents -H "Content-Type: application/json
 | POST | `/api/bridge/sync` | 우편함 지금 동기화 (쿨다운 무시, git pull 포함) |
 | POST | `/api/bridge/archive` | 편지를 `archive/`로 보관 (`{"file_path": "to-claude/....md"}`) |
 | POST | `/api/shutdown` | 서버 종료 (`{"ok": true, "message": "서버를 종료하는 중입니다."}`). 루프백·사설망·Tailscale·바인딩 HOST 만 허용(그 외 403), 응답 후 약 0.4초 뒤 정상 종료 |
+| GET | `/api/bgm` | 저장된 BGM 목록(`tracks`) + 설정(`volume`·`loop_mode`·`muted`·`last_track_id`) |
+| POST | `/api/bgm/tracks` | 유튜브 링크 추가 (`{"url": "...", "title": "선택"}`, 제목 비우면 oEmbed 또는 폴백 제목, 잘못된 링크는 400) |
+| DELETE | `/api/bgm/tracks/{id}` | BGM 트랙 삭제 (없는 트랙은 404) |
+| PATCH | `/api/bgm/settings` | BGM 설정 저장 (`volume` 0~100 · `loop_mode` `off`/`all`/`one` · `muted` · `last_track_id`) |
 
 작업 흐름: `queued → working → (done | waiting_manual → done | failed | cancelled)`.
 작업이 완료되면 주민의 **상관**과 **촌장**에게 `📮 보고` 메시지가 자동으로 남습니다.
@@ -319,7 +336,7 @@ curl -X POST http://127.0.0.1:8792/api/agents -H "Content-Type: application/json
 ```
 pickle-ai-village/
 ├── server.py                # FastAPI 앱: REST·SSE·작업 워커·우편함 동기화·정적 서빙
-├── db.py                    # SQLite(data/village.db): agents·tasks·messages·mailbox_events·settings (주민 위치 home_x/home_y 포함)
+├── db.py                    # SQLite(data/village.db): agents·tasks·messages·mailbox_events·settings·bgm_tracks (주민 위치 home_x/home_y 포함)
 ├── bridge_sync.py           # pickle-claude-bridge 우편함 읽기/쓰기/보관 + 자동 git pull/push 동기화
 ├── adapters/
 │   ├── base.py              # AgentAdapter 인터페이스 + 지시문 템플릿
@@ -375,7 +392,7 @@ pickle-ai-village/
 python3 -m unittest discover -s tests -v
 ```
 
-- 총 **84개** 테스트 (모두 통과)
+- 총 **104개** 테스트 (모두 통과)
 - DB 초기화·기본 주민 9명 시드
 - 주민 CRUD · 상관/부하(순환 차단) · 촌장 삭제 보호 · 위치(`home_x`/`home_y`) 저장·초기화·검증
 - 수동 핸드오프: 지시 → 대기 → 결과 제출 → 완료 + 촌장/상관 보고
@@ -392,6 +409,7 @@ python3 -m unittest discover -s tests -v
 - 앱 아이콘(ICO 멀티사이즈 16~256 · PNG 192/512 · 투명 모서리) · PWA 매니페스트·링크·서비스 워커 · Windows 스크립트 ASCII/CRLF 및 핵심 명령 · 종료 UI 요소(모달·안내 화면·네이티브 confirm 미사용)
 - 숨김 실행기 `launch.vbs`: ASCII/CRLF · VBScript 블록 짝 · `.env` HOST/PORT 읽기 · `MSXML2.XMLHTTP /api/health` 확인과 15초 폴링 · `pythonw.exe`/`python.exe` 창 스타일 0 숨김 실행과 `data\server.log` · Edge/Chrome `--app=` 앱 창과 기본 브라우저 폴백 · 바로가기(`wscript.exe` + `launch.vbs` + `app-icon.ico`) · 개인정보·로컬 경로·개인 IP 미포함
 - `server.py` 숨김 실행 가드: `sys.stdout`/`sys.stderr` 가 `None` 일 때 `data/server.log` 로 리다이렉트(로그 회전 포함), `main()` 이 uvicorn 생성 전에 호출
+- 마을 BGM: YouTube URL 파싱(watch·youtu.be·shorts·live·embed·music·playlist·영상+목록·11자리 ID·잘못된 URL/도메인 거부) · `/api/bgm` CRUD·oEmbed 제목·폴백 제목·설정 검증·`last_track_id` 정리·옛 DB `bgm_tracks` 마이그레이션 · BGM UI 마크업·IFrame API 연동·자산 버전 쿼리(`20261228-bgm1`)·최소 12px 글자 크기
 
 ## ⚠️ 미검증 항목
 
@@ -402,3 +420,4 @@ python3 -m unittest discover -s tests -v
 - 비공식 Naver Bird 로컬 프록시(Birdomation) 실제 연동
 - Windows 실기에서의 `create_shortcut.bat`(바로가기 `.lnk` 생성) · `launch.vbs`(wscript 숨김 실행 + Edge/Chrome `--app` 앱 창) · `launch.bat` · `stop.bat` 실행 (스크립트 문법·ASCII/CRLF·핵심 명령은 단위 테스트로 검증, 실제 Windows 셸 실행은 미검증)
 - `pickle-claude-bridge` 실제 GitHub 저장소와의 git push (로컬 bare 저장소로 `git pull/push` 자동 동기화는 단위 테스트로 검증 — 실제 GitHub 자격 증명·네트워크 환경은 첫 사용 시 `🩺 연결 진단`으로 확인)
+- Windows Edge/Chrome 에서의 실제 YouTube BGM 소리 재생·자동재생 정책·임베드 제한 영상 오류 표시(링크 검증·API·UI 마크업은 단위 테스트로 검증, 실제 브라우저 재생은 미검증)

@@ -2331,5 +2331,364 @@ class TestLauncherAndIconAssets(unittest.TestCase):
             self.assertIn(needle, readme)
 
 
+# ================================================================ 마을 BGM 플레이어 (유튜브 링크)
+
+
+class TestBgmUrlParsing(unittest.TestCase):
+    """YouTube 링크 파싱·검증 — 허용 형식과 거부 규칙."""
+
+    def test_parse_supported_youtube_urls(self):
+        vid = "dQw4w9WgXcQ"
+        watch = f"https://www.youtube.com/watch?v={vid}"
+        video_cases = [
+            f"https://www.youtube.com/watch?v={vid}",
+            f"https://m.youtube.com/watch?v={vid}",
+            f"https://music.youtube.com/watch?v={vid}",
+            f"https://youtube.com/watch?v={vid}",
+            f"youtube.com/watch?v={vid}",
+            f"www.youtube.com/watch?v={vid}&t=42s",
+            f"https://youtu.be/{vid}",
+            f"https://youtu.be/{vid}?t=42",
+            f"youtu.be/{vid}",
+            f"https://www.youtube.com/shorts/{vid}",
+            f"https://www.youtube.com/live/{vid}?feature=share",
+            f"https://www.youtube.com/embed/{vid}",
+            vid,
+            f"  https://www.youtube.com/watch?v={vid}  ",
+        ]
+        for raw in video_cases:
+            parsed = db.parse_youtube_url(raw)
+            self.assertEqual(parsed["kind"], "video", raw)
+            self.assertEqual(parsed["youtube_id"], vid, raw)
+            self.assertEqual(parsed["playlist_id"], "", raw)
+            self.assertEqual(parsed["url"], watch, raw)
+
+        pl = "PL1234567890abcdef"
+        playlist_cases = [
+            f"https://www.youtube.com/playlist?list={pl}",
+            f"https://music.youtube.com/playlist?list={pl}",
+            f"youtube.com/playlist?list={pl}&si=abc",
+        ]
+        for raw in playlist_cases:
+            parsed = db.parse_youtube_url(raw)
+            self.assertEqual(parsed["kind"], "playlist", raw)
+            self.assertEqual(parsed["playlist_id"], pl, raw)
+            self.assertEqual(parsed["youtube_id"], "", raw)
+            self.assertEqual(parsed["url"], f"https://www.youtube.com/playlist?list={pl}", raw)
+
+        # watch?v=ID&list=LIST → 영상 + 재생목록을 함께 보관
+        for raw in (
+            f"https://www.youtube.com/watch?v={vid}&list={pl}",
+            f"https://music.youtube.com/watch?v={vid}&list={pl}",
+            f"https://youtu.be/{vid}?list={pl}",
+            f"https://www.youtube.com/embed/{vid}?list={pl}",
+        ):
+            parsed = db.parse_youtube_url(raw)
+            self.assertEqual(parsed["kind"], "video", raw)
+            self.assertEqual(parsed["youtube_id"], vid, raw)
+            self.assertEqual(parsed["playlist_id"], pl, raw)
+            self.assertEqual(parsed["url"], f"https://www.youtube.com/watch?v={vid}&list={pl}", raw)
+
+    def test_reject_invalid_urls(self):
+        bad = [
+            "", "   ",
+            "not a url",
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "https://evil.com/watch?v=dQw4w9WgXcQ",
+            "https://youtube.com.evil.com/watch?v=dQw4w9WgXcQ",
+            "https://evil-youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://notyoutube.com/watch?v=dQw4w9WgXcQ",
+            "https://www.youtube.com/watch?v=short",
+            "https://www.youtube.com/watch?v=abc&list=PL1234567890abcdef",
+            "https://www.youtube.com/watch",
+            "https://www.youtube.com/watch?v=<script>",
+            "https://youtu.be/abc",
+            "https://youtu.be/",
+            "https://www.youtube.com/playlist",
+            "https://www.youtube.com/playlist?list=bad!id",
+            "https://www.youtube.com/@somechannel",
+            "https://www.youtube.com/channel/UC1234567890",
+            "https://vimeo.com/12345",
+            "ftp://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://user:pass@www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://www.youtube.com:99999/watch?v=dQw4w9WgXcQ",
+            "dQw4w9WgXcQextra",
+        ]
+        for raw in bad:
+            with self.assertRaises(db.BgmError, msg=raw):
+                db.parse_youtube_url(raw)
+
+
+class TestBgmApi(VillageTestCase):
+    """GET/POST/DELETE /api/bgm · PATCH /api/bgm/settings."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["VILLAGE_BGM_NO_NETWORK"] = "1"
+
+    def tearDown(self):
+        os.environ.pop("VILLAGE_BGM_NO_NETWORK", None)
+        super().tearDown()
+
+    def add_track(self, url, title=None):
+        body = {"url": url}
+        if title is not None:
+            body["title"] = title
+        r = self.client.post("/api/bgm/tracks", json=body)
+        return r
+
+    def test_bgm_routes_and_defaults(self):
+        paths = [getattr(r, "path", "") for r in server_mod.app.routes]
+        for p in ("/api/bgm", "/api/bgm/tracks", "/api/bgm/tracks/{track_id}", "/api/bgm/settings"):
+            self.assertIn(p, paths)
+        r = self.client.get("/api/bgm")
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertEqual(data["tracks"], [])
+        self.assertEqual(data["settings"], {"volume": 60, "loop_mode": "all", "muted": False, "last_track_id": None})
+
+    def test_add_tracks_oembed_title_and_fallback(self):
+        # 제목이 비어 있으면 oEmbed 제목을 사용
+        with mock.patch.object(server_mod, "fetch_youtube_title", return_value="유튜브 oEmbed 제목") as m:
+            r = self.add_track("https://youtu.be/dQw4w9WgXcQ")
+            self.assertEqual(r.status_code, 200, r.text)
+            m.assert_called_once()
+            passed = m.call_args[0][0]
+            self.assertEqual(passed["url"], "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        data = r.json()
+        track = data["track"]
+        self.assertEqual(track["title"], "유튜브 oEmbed 제목")
+        self.assertEqual(track["kind"], "video")
+        self.assertEqual(track["youtube_id"], "dQw4w9WgXcQ")
+        self.assertEqual(track["url"], "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        self.assertEqual(len(data["tracks"]), 1)
+
+        # oEmbed 실패 시 폴백 제목 — 재생목록
+        with mock.patch.object(server_mod, "fetch_youtube_title", return_value=""):
+            r2 = self.add_track("https://www.youtube.com/playlist?list=PL1234567890abcdef")
+            self.assertEqual(r2.status_code, 200, r2.text)
+        t2 = r2.json()["track"]
+        self.assertEqual(t2["title"], "YouTube BGM (PL1234567890abcdef)")
+        self.assertEqual(t2["kind"], "playlist")
+        self.assertEqual(t2["playlist_id"], "PL1234567890abcdef")
+        self.assertEqual(t2["youtube_id"], "")
+
+        # oEmbed 실패 시 폴백 제목 — 영상 (네트워크 호출 없이)
+        r3 = self.add_track("https://www.youtube.com/shorts/aBcDeFgHiJk")
+        self.assertEqual(r3.status_code, 200, r3.text)
+        self.assertEqual(r3.json()["track"]["title"], "YouTube BGM (aBcDeFgHiJk)")
+
+        # 제목을 직접 입력하면 oEmbed 를 부르지 않는다
+        with mock.patch.object(server_mod, "fetch_youtube_title", side_effect=AssertionError("호출되면 안 됨")):
+            r4 = self.add_track("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1234567890abcdef", title="  내 노래  ")
+        self.assertEqual(r4.status_code, 200, r4.text)
+        t4 = r4.json()["track"]
+        self.assertEqual(t4["title"], "내 노래")
+        self.assertEqual(t4["playlist_id"], "PL1234567890abcdef")
+        self.assertEqual(t4["kind"], "video")
+
+        # 잘못된 링크는 400 + 친절한 한국어 메시지, 저장되지 않음
+        for bad in ("javascript:alert(1)", "https://evil.com/watch?v=dQw4w9WgXcQ", "", "youtube.com/watch?v=bad"):
+            rb = self.add_track(bad)
+            self.assertEqual(rb.status_code, 400, bad)
+            self.assertIn("detail", rb.json())
+        listed = self.client.get("/api/bgm").json()["tracks"]
+        self.assertEqual(len(listed), 4)
+        self.assertEqual([t["id"] for t in listed], sorted(t["id"] for t in listed))
+
+    def test_delete_track(self):
+        r1 = self.add_track("https://youtu.be/dQw4w9WgXcQ", title="첫 곡")
+        r2 = self.add_track("https://youtu.be/aBcDeFgHiJk", title="둘째 곡")
+        tid1 = r1.json()["track"]["id"]
+        tid2 = r2.json()["track"]["id"]
+        # last_track_id 로 지정한 트랙을 지우면 null 로 정리
+        rp = self.client.patch("/api/bgm/settings", json={"last_track_id": tid1})
+        self.assertEqual(rp.status_code, 200)
+        self.assertEqual(rp.json()["settings"]["last_track_id"], tid1)
+        rd = self.client.delete(f"/api/bgm/tracks/{tid1}")
+        self.assertEqual(rd.status_code, 200, rd.text)
+        payload = rd.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual([t["id"] for t in payload["tracks"]], [tid2])
+        self.assertIsNone(payload["settings"]["last_track_id"])
+        # 없는 트랙 삭제는 404, 다시 지우기 404
+        self.assertEqual(self.client.delete(f"/api/bgm/tracks/{tid1}").status_code, 404)
+        self.assertEqual(self.client.delete("/api/bgm/tracks/99999").status_code, 404)
+
+    def test_settings_patch_validation_and_persistence(self):
+        tid = self.add_track("https://youtu.be/dQw4w9WgXcQ", title="곡").json()["track"]["id"]
+        r = self.client.patch("/api/bgm/settings", json={
+            "volume": 35, "loop_mode": "one", "muted": True, "last_track_id": tid,
+        })
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["settings"], {"volume": 35, "loop_mode": "one", "muted": True, "last_track_id": tid})
+        # 부분 패치 — 보낸 값만 바뀌고 나머지는 유지
+        r2 = self.client.patch("/api/bgm/settings", json={"volume": 80})
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r2.json()["settings"], {"volume": 80, "loop_mode": "one", "muted": True, "last_track_id": tid})
+        # last_track_id 를 명시적으로 null 로 초기화
+        r3 = self.client.patch("/api/bgm/settings", json={"last_track_id": None})
+        self.assertEqual(r3.status_code, 200)
+        self.assertIsNone(r3.json()["settings"]["last_track_id"])
+        self.assertEqual(r3.json()["settings"]["volume"], 80)
+        # GET 으로 다시 읽어도 유지
+        got = self.client.get("/api/bgm").json()["settings"]
+        self.assertEqual(got, {"volume": 80, "loop_mode": "one", "muted": True, "last_track_id": None})
+
+        # 범위 밖 볼륨 · 잘못된 반복 모드 · 없는 트랙은 거부
+        self.assertEqual(self.client.patch("/api/bgm/settings", json={"volume": 101}).status_code, 400)
+        self.assertEqual(self.client.patch("/api/bgm/settings", json={"volume": -1}).status_code, 400)
+        self.assertEqual(self.client.patch("/api/bgm/settings", json={"loop_mode": "shuffle"}).status_code, 400)
+        self.assertEqual(self.client.patch("/api/bgm/settings", json={"last_track_id": 99999}).status_code, 400)
+        self.assertEqual(self.client.patch("/api/bgm/settings", json={"muted": "maybe"}).status_code, 422)
+        self.assertEqual(self.client.patch("/api/bgm/settings", json={"volume": "loud"}).status_code, 422)
+        # db 단 검증 — 알 수 없는 설정 키
+        with self.assertRaises(db.BgmError):
+            db.update_bgm_settings({"unknown_key": 1})
+        # 거부된 요청 뒤에도 값은 그대로
+        self.assertEqual(self.client.get("/api/bgm").json()["settings"]["volume"], 80)
+
+    def test_oembed_title_fetch_helper(self):
+        parsed = db.parse_youtube_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        captured = {}
+
+        class FakeResp:
+            def __init__(self, body):
+                self._body = body
+
+            def read(self, n=-1):
+                return self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=None):
+            captured["url"] = req.full_url
+            captured["timeout"] = timeout
+            return FakeResp(json.dumps({"title": "  oEmbed 제목  "}).encode("utf-8"))
+
+        prev = os.environ.pop("VILLAGE_BGM_NO_NETWORK", None)
+        try:
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                title = server_mod.fetch_youtube_title(parsed)
+            self.assertEqual(title, "oEmbed 제목")
+            self.assertTrue(captured["url"].startswith("https://www.youtube.com/oembed?url="))
+            self.assertIn("format=json", captured["url"])
+            self.assertIn("https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DdQw4w9WgXcQ", captured["url"])
+            self.assertIsNotNone(captured["timeout"])
+            self.assertLessEqual(captured["timeout"], 4.0)
+
+            # 실패·오프라인이면 빈 문자열 (폴백 제목을 쓴다)
+            with mock.patch("urllib.request.urlopen", side_effect=OSError("offline")):
+                self.assertEqual(server_mod.fetch_youtube_title(parsed), "")
+            self.assertEqual(server_mod.fetch_youtube_title({"url": ""}), "")
+        finally:
+            if prev is not None:
+                os.environ["VILLAGE_BGM_NO_NETWORK"] = prev
+
+
+class TestBgmMigration(unittest.TestCase):
+    def test_old_db_gets_bgm_tracks_table(self):
+        tmp = tempfile.mkdtemp(prefix="village-bgm-mig-")
+        prev = os.environ.get("VILLAGE_DB")
+        try:
+            os.environ["VILLAGE_DB"] = os.path.join(tmp, "old.db")
+            db.init_db(seed_if_empty=False)
+            with db.get_conn() as conn:
+                conn.execute("DROP TABLE IF EXISTS bgm_tracks")
+            db.init_db(seed_if_empty=False)
+            with db.get_conn() as conn:
+                cols = {r["name"] for r in conn.execute("PRAGMA table_info(bgm_tracks)").fetchall()}
+            for col in ("id", "title", "url", "kind", "youtube_id", "playlist_id", "created_at"):
+                self.assertIn(col, cols)
+            parsed = db.parse_youtube_url("https://youtu.be/dQw4w9WgXcQ")
+            track = db.add_bgm_track("", parsed)
+            self.assertEqual(track["title"], "YouTube BGM (dQw4w9WgXcQ)")
+            self.assertEqual(len(db.list_bgm_tracks()), 1)
+            # 다시 실행해도 중복 컬럼·데이터 손실 없음
+            db.init_db(seed_if_empty=False)
+            self.assertEqual(len(db.list_bgm_tracks()), 1)
+        finally:
+            if prev is None:
+                os.environ.pop("VILLAGE_DB", None)
+            else:
+                os.environ["VILLAGE_DB"] = prev
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestBgmFrontendMarkup(unittest.TestCase):
+    """BGM UI 마크업 · YouTube IFrame Player API 연동 · 자산 버전 쿼리."""
+
+    def test_bgm_ui_markup_and_script(self):
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        src = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        css = (ROOT / "web" / "style.css").read_text(encoding="utf-8")
+
+        for needle in (
+            'id="btn-bgm"', '🎵 BGM', 'id="bgm-panel"', 'id="bgm-close"', 'id="bgm-now-title"',
+            'id="bgm-status"', 'id="bgm-play"', 'id="bgm-prev"', 'id="bgm-next"', 'id="bgm-loop"',
+            'id="bgm-mute"', 'id="bgm-volume"', 'id="bgm-volume-val"', 'id="bgm-error"',
+            'id="bgm-error-text"', 'id="bgm-error-link"', 'id="bgm-add-form"', 'id="bgm-url"',
+            'id="bgm-title"', 'id="bgm-add-btn"', 'id="bgm-list"', 'id="bgm-preview-toggle"',
+            'id="bgm-open-link"', 'id="bgm-preview-slot"', 'id="bgm-dock"', 'id="bgm-player-host"',
+            '유튜브 영상·재생목록 링크 붙여넣기', '영상 미리보기', '원본 YouTube에서 열기', '＋ 추가',
+            '⏮', '⏭', '▶', '🔁', '🔊',
+        ):
+            self.assertIn(needle, html)
+        for needle in (
+            "https://www.youtube.com/iframe_api", "enablejsapi: 1", "origin: window.location.origin",
+            "new YT.Player", "onYouTubeIframeAPIReady", "/api/bgm", "/api/bgm/tracks", "/api/bgm/settings",
+            "loop_mode", "last_track_id", "bgm-dock", "bgm-preview-slot", "영상 미리보기",
+            "이 영상은 외부 재생이 제한된 영상이에요", "원본 YouTube에서 열어 주세요",
+            "code === 100", "code === 101", "code === 150", "isComposing", "getBoundingClientRect",
+            "playVideo", "pauseVideo", "seekTo", "setVolume", "mute", "unMute",
+        ):
+            self.assertIn(needle, src)
+        # 음원 추출·다운로드 도구를 쓰지 않는다 (공식 IFrame Player API 만 사용)
+        for bad in ("yt-dlp", "yt_dlp", "youtube-dl", ".mp3"):
+            self.assertNotIn(bad, src)
+            self.assertNotIn(bad, html)
+            self.assertNotIn(bad, (ROOT / "server.py").read_text(encoding="utf-8"))
+            self.assertNotIn(bad, (ROOT / "requirements.txt").read_text(encoding="utf-8"))
+
+        for needle in (
+            ".bgm-panel", ".bgm-btn.playing", ".bgm-controls", ".bgm-ctl", ".bgm-list", ".bgm-item",
+            ".bgm-volume", ".bgm-error", ".bgm-add", ".bgm-preview-slot", ".bgm-dock", ".bgm-dock.show",
+            "#bgm-player-host iframe", "width: 240px", "height: 135px", "@keyframes bgmPulse",
+        ):
+            self.assertIn(needle, css)
+        # 플레이어 도크는 display:none 으로 숨기지 않는다 (재생·API 끊김 방지)
+        dock_block = css.split(".bgm-dock {")[1].split("}")[0]
+        self.assertNotIn("display: none", dock_block)
+        self.assertIn("opacity: 0", dock_block)
+
+        # app.js가 참조하는 #id 는 모두 index.html에 있어야 한다
+        ids = set(re.findall(r'id="([^"]+)"', html))
+        refs = set(re.findall(r"\$\('#([A-Za-z0-9_\-]+)", src))
+        self.assertEqual(sorted(refs - ids), [])
+
+    def test_asset_version_bumped_for_bgm(self):
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        src = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        ver = "20261228-bgm1"
+        self.assertIn(f"/style.css?v={ver}", html)
+        self.assertIn(f"/app.js?v={ver}", html)
+        self.assertIn(f"var ART_VERSION = '{ver}'", src)
+        self.assertNotIn("20261227-hair1", html)
+        self.assertNotIn("20261227-hair1", src)
+
+    def test_bgm_ui_has_min_readable_font_sizes(self):
+        css = (ROOT / "web" / "style.css").read_text(encoding="utf-8")
+        block = css.split("/* ---------------------------------------------------------- 마을 BGM 플레이어 */")[1]
+        block = block.split("/* ---------------------------------------------------------- 반응형 */")[0]
+        sizes = [float(x) for x in re.findall(r"font-size:\s*([0-9.]+)px", block)]
+        self.assertTrue(sizes)
+        self.assertGreaterEqual(min(sizes), 12.0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

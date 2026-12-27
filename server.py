@@ -17,6 +17,8 @@ import os
 import sys
 import threading
 import time
+import urllib.parse
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -648,6 +650,18 @@ class ArchiveRequest(BaseModel):
     file_path: str
 
 
+class BgmTrackCreate(BaseModel):
+    url: str = ""
+    title: Optional[str] = None
+
+
+class BgmSettingsPatch(BaseModel):
+    volume: Optional[int] = None
+    loop_mode: Optional[str] = None
+    muted: Optional[bool] = None
+    last_track_id: Optional[int] = None
+
+
 # ---------------------------------------------------------------- 기본 API
 
 @app.get("/api/health")
@@ -1077,6 +1091,67 @@ def api_bridge_archive(payload: ArchiveRequest):
     return {"result": res, "bridge": BRIDGE.status()}
 
 
+# ---------------------------------------------------------------- BGM 플레이어 (유튜브 링크)
+# 공식 YouTube IFrame Player API로 브라우저에서 바로 재생한다 (음원 추출·다운로드 없음).
+# 서버는 링크 검증·저장·설정만 담당하고, 제목이 비어 있으면 YouTube 공개 oEmbed로 가져온다.
+
+BGM_OEMBED_URL = "https://www.youtube.com/oembed"
+BGM_TITLE_TIMEOUT_S = 3.5
+
+
+def fetch_youtube_title(parsed: dict, timeout: float = BGM_TITLE_TIMEOUT_S) -> str:
+    """YouTube 공개 oEmbed로 제목을 가져온다. 실패·오프라인이면 빈 문자열(폴백 제목 사용)."""
+    if os.environ.get("VILLAGE_BGM_NO_NETWORK"):
+        return ""
+    target = str((parsed or {}).get("url") or "").strip()
+    if not target:
+        return ""
+    try:
+        oembed = BGM_OEMBED_URL + "?url=" + urllib.parse.quote(target, safe="") + "&format=json"
+        req = urllib.request.Request(oembed, headers={
+            "User-Agent": "pickle-ai-village-bgm/1.0",
+            "Accept": "application/json",
+        })
+        with urllib.request.urlopen(req, timeout=timeout) as res:
+            raw = res.read(65536)
+        data = json.loads(raw.decode("utf-8", errors="replace"))
+        title = str(data.get("title") or "").strip()
+        return title[:120]
+    except Exception:
+        return ""
+
+
+@app.get("/api/bgm")
+def api_bgm_get():
+    return {"tracks": db.list_bgm_tracks(), "settings": db.get_bgm_settings()}
+
+
+@app.post("/api/bgm/tracks")
+def api_bgm_track_create(payload: BgmTrackCreate):
+    parsed = db.parse_youtube_url(payload.url)
+    title = (payload.title or "").strip()[:120]
+    if not title:
+        title = fetch_youtube_title(parsed) or db.bgm_fallback_title(
+            parsed["kind"], parsed["youtube_id"], parsed["playlist_id"]
+        )
+    track = db.add_bgm_track(title, parsed)
+    return {"track": track, "tracks": db.list_bgm_tracks(), "settings": db.get_bgm_settings()}
+
+
+@app.delete("/api/bgm/tracks/{track_id}")
+def api_bgm_track_delete(track_id: int):
+    if not db.delete_bgm_track(track_id):
+        raise HTTPException(404, "BGM 트랙을 찾을 수 없어요.")
+    return {"ok": True, "tracks": db.list_bgm_tracks(), "settings": db.get_bgm_settings()}
+
+
+@app.patch("/api/bgm/settings")
+def api_bgm_settings_patch(payload: BgmSettingsPatch):
+    patch = payload.model_dump(exclude_unset=True)
+    settings = db.update_bgm_settings(patch)
+    return {"settings": settings}
+
+
 # ---------------------------------------------------------------- 서버 종료
 
 _TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
@@ -1186,6 +1261,11 @@ async def static_no_cache_middleware(request: Request, call_next):
 
 @app.exception_handler(db.ConfigError)
 async def config_error_handler(request: Request, exc: db.ConfigError):
+    return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+
+@app.exception_handler(db.BgmError)
+async def bgm_error_handler(request: Request, exc: db.BgmError):
     return JSONResponse(status_code=400, content={"detail": str(exc)})
 
 
