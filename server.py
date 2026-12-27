@@ -1172,6 +1172,18 @@ def api_shutdown(request: Request):
 
 # ---------------------------------------------------------------- 오류 처리 / 정적 파일
 
+@app.middleware("http")
+async def static_no_cache_middleware(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if (
+        path in ("/", "/index.html", "/app.js", "/style.css", "/manifest.json", "/sw.js")
+        or path.startswith("/art/")
+    ):
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
+
+
 @app.exception_handler(db.ConfigError)
 async def config_error_handler(request: Request, exc: db.ConfigError):
     return JSONResponse(status_code=400, content={"detail": str(exc)})

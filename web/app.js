@@ -197,8 +197,11 @@
     cache: {}
   };
 
+  var ART_VERSION = '20261227-hair1';
+  var ART_QS = '?v=' + ART_VERSION;
+
   function loadArtManifest() {
-    return fetch('/art/manifest.json').then(function (res) { return res.json(); }).then(function (data) {
+    return fetch('/art/manifest.json' + ART_QS).then(function (res) { return res.json(); }).then(function (data) {
       if (!data || !data.skins) return;
       art.manifest = data;
       var order = [];
@@ -284,7 +287,7 @@
     try {
       rec.img.onload = function () { rec.ok = true; };
       rec.img.onerror = function () { rec.err = true; art.cache[key] = null; };
-      rec.img.src = '/art/' + skin + '/' + frame + '.webp';
+      rec.img.src = '/art/' + skin + '/' + frame + '.webp' + ART_QS;
     } catch (e) { art.cache[key] = null; return null; }
     return rec;
   }
@@ -333,7 +336,7 @@
     if (skin === 'pickle') {
       return '<canvas class="' + cls + ' pix" width="' + cw + '" height="' + ch + '" data-pix="' + esc(agent.id) + '" aria-hidden="true"></canvas>';
     }
-    return '<img class="' + cls + '" src="/art/' + esc(skin) + '/portrait.webp" alt="" data-pix="' + esc(agent.id) + '" data-pw="' + cw + '" data-ph="' + ch + '">';
+    return '<img class="' + cls + '" src="/art/' + esc(skin) + '/portrait.webp' + ART_QS + '" alt="" data-pix="' + esc(agent.id) + '" data-pw="' + cw + '" data-ph="' + ch + '">';
   }
   function hydratePortraits(root) {
     if (!root) return;
@@ -2059,7 +2062,7 @@
       var skin = resolveSkin(a);
       var ava = skin === 'pickle'
         ? '<canvas class="tray-ava pix" width="24" height="30" data-pix="' + esc(a.id) + '" aria-hidden="true"></canvas>'
-        : '<img class="tray-ava" src="/art/' + esc(skin) + '/portrait.webp" alt="" data-pix="' + esc(a.id) + '" data-pw="24" data-ph="30">';
+        : '<img class="tray-ava" src="/art/' + esc(skin) + '/portrait.webp' + ART_QS + '" alt="" data-pix="' + esc(a.id) + '" data-pw="24" data-ph="30">';
       return '<button type="button" class="res-tag out-tag ' + esc(a.status) + '" data-id="' + esc(a.id) + '">' + ava +
         '<span class="dot"></span><span class="nm">' + esc(a.name) + '</span><span class="ind">' + (STATUS_LABEL[a.status] || '') + '</span></button>';
     }).join('');
@@ -3330,7 +3333,7 @@
       var meta = skinInfo(id);
       var thumb = id === 'pickle'
         ? '<span class="skin-pick"><img src="/art/props/crown.webp" alt=""><span class="pick-face">ㅊ</span></span>'
-        : '<img src="/art/' + esc(id) + '/portrait.webp" alt="" loading="lazy" data-skin-thumb="' + esc(id) + '">';
+        : '<img src="/art/' + esc(id) + '/portrait.webp' + ART_QS + '" alt="" loading="lazy" data-skin-thumb="' + esc(id) + '">';
       var act = (selected === id);
       html.push('<button type="button" class="skin-chip' + (act ? ' active' : '') + '" data-skin="' + esc(id) + '" role="option" aria-selected="' + (act ? 'true' : 'false') + '" title="' + esc(meta.name) + '">' +
         thumb + '<span class="skin-nm">' + esc(meta.short || meta.name) + '</span></button>');
